@@ -37,26 +37,45 @@ enum OrderStatus {
 }
 
 enum PaymentStatus {
-  PENDING // Checkout session created
-  SUCCEEDED // confirmed by webhook
+  PENDING // Checkout session or NETS QR created
+  SUCCEEDED // confirmed by webhook / NETS callback
   FAILED
   CANCELLED // session expired or abandoned
+}
+
+enum PaymentMethod {
+  STRIPE
+  NETS_QR
 }
 
 // ───────────── Models ─────────────
 
 model User {
-  id        String   @id @default(cuid())
-  firstName String
-  lastName  String
-  email     String   @unique
-  phone     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(cuid())
+  firstName    String
+  lastName     String
+  email        String   @unique
+  phone        String?
+  passwordHash String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  orders Order[]
+  orders   Order[]
+  sessions Session[]
 
   @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("sessions")
 }
 
 /// A physical location. A food court holds many merchants (stalls);
@@ -108,6 +127,7 @@ model MenuItem {
   priceCents  Int
   imageUrl    String?
   category    String // e.g. "Popular", "Hot Beverage", "Mains"
+  dietaryTags String[] @default([]) // e.g. ["Halal", "Vegetarian", "Spicy"]
   isAvailable Boolean  @default(true)
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
@@ -179,12 +199,14 @@ model OrderItem {
 /// Never store the full card number – only brand and last4.
 model Payment {
   id          String        @id @default(cuid())
+  method      PaymentMethod @default(STRIPE)
   status      PaymentStatus @default(PENDING)
   amountCents Int
   currency    String
 
   stripeCheckoutSessionId String? @unique
   stripePaymentIntentId   String? @unique
+  netsRetrievalRef        String? @unique
 
   cardBrand      String? // e.g. "visa"
   cardLast4      String? // last 4 digits only
@@ -205,14 +227,15 @@ model Payment {
   @@map("payments")
 }
 
-/// Raw Stripe webhook events. The unique Stripe event id makes webhook handling idempotent.
+/// Raw payment webhook/callback events. The unique externalEventId makes handling idempotent.
 model PaymentEvent {
-  id            String    @id @default(cuid())
-  stripeEventId String    @unique
-  type          String // e.g. "checkout.session.completed"
-  payload       Json // raw event payload
-  processedAt   DateTime?
-  createdAt     DateTime  @default(now())
+  id              String        @id @default(cuid())
+  provider        PaymentMethod @default(STRIPE)
+  externalEventId String        @unique
+  type            String // e.g. "checkout.session.completed", "nets.qr.scanned"
+  payload         Json // raw event payload
+  processedAt     DateTime?
+  createdAt       DateTime      @default(now())
 
   paymentId String?
   payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
