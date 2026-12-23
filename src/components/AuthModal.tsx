@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { X, Sparkles } from "lucide-react";
+import { X } from "lucide-react";
 import { useApp } from "./providers/AppProviders";
 
 export function AuthModal() {
@@ -61,13 +61,6 @@ export function AuthModal() {
     }
   }
 
-  function fillDemoAccount() {
-    setMode("login");
-    setEmail("alex@sitnsavour.sg");
-    setPassword("password123");
-    setError(null);
-  }
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
       <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
@@ -86,17 +79,6 @@ export function AuthModal() {
         <p className="mt-1 text-sm text-slate-500">
           Track orders automatically and reorder your favorites in one click. (Guest checkout is always available too!)
         </p>
-
-        {mode === "login" && (
-          <button
-            type="button"
-            onClick={fillDemoAccount}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Fill Demo Account (alex@sitnsavour.sg)
-          </button>
-        )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           {mode === "register" && (

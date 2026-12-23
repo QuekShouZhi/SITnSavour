@@ -15,6 +15,7 @@ import {
   QrCode,
 } from "lucide-react";
 import { formatCents } from "@/lib/format";
+import { useApp } from "@/components/providers/AppProviders";
 
 interface OrderDetail {
   id: string;
@@ -60,9 +61,11 @@ const STEPS = [
 
 export default function OrderDetailPage() {
   const params = useParams<{ orderNumber: string }>();
+  const { clearCart } = useApp();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
+  const [cartCleared, setCartCleared] = useState(false);
 
   const fetchOrder = useCallback(async () => {
     try {
@@ -76,15 +79,23 @@ export default function OrderDetailPage() {
         const data = await res.json();
         setOrder(data.order);
         setAccessError(null);
+        // Clear cart ONLY once payment is confirmed on the server
+        if (
+          !cartCleared &&
+          ["PAID", "PREPARING", "READY", "COMPLETED"].includes(data.order.status)
+        ) {
+          clearCart();
+          setCartCleared(true);
+        }
       } else if (res.status === 401 || res.status === 403) {
         setAccessError(
-          "This order is private. Sign in with the account that placed it, or look it up on the Past Orders page with your Order Number and matching contact."
+          "This order is private. Sign in with the account that placed it, or look it up on the My Orders page with your Order Number and matching contact."
         );
       }
     } finally {
       setLoading(false);
     }
-  }, [params.orderNumber]);
+  }, [params.orderNumber, cartCleared, clearCart]);
 
   useEffect(() => {
     fetchOrder();
@@ -184,6 +195,28 @@ export default function OrderDetailPage() {
             </span>
           )}
         </div>
+
+        {order.status === "PENDING_PAYMENT" && (
+          <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center">
+            <p className="text-sm font-bold text-amber-900">Payment processing...</p>
+            <p className="mt-1 text-xs text-amber-800">
+              We are waiting for final payment confirmation from the payment provider. This page
+              updates automatically every 5 seconds.
+            </p>
+          </div>
+        )}
+
+        {order.status === "PAYMENT_FAILED" && (
+          <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-center">
+            <p className="text-sm font-bold text-red-900">Payment was not completed</p>
+            <Link
+              href={`/checkout?order=${encodeURIComponent(order.orderNumber)}&cancelled=1`}
+              className="mt-2 inline-block rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+            >
+              Try payment again
+            </Link>
+          </div>
+        )}
 
         {/* Live Status Stepper */}
         <div className="mt-8 grid grid-cols-4 gap-2">

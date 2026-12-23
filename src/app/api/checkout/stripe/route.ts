@@ -2,18 +2,28 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
+import { getAppUrl, validateEnv } from "@/lib/env";
 
 const schema = z.object({
   orderNumber: z.string().min(1),
-  simulateSuccess: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
   try {
+    validateEnv();
+
     const body = await req.json();
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Missing orderNumber" }, { status: 400 });
+    }
+
+    const stripe = getStripe();
+    if (!stripe) {
+      return NextResponse.json(
+        { error: "Stripe payment is currently unavailable (server key not configured)." },
+        { status: 503 }
+      );
     }
 
     const order = await prisma.order.findUnique({
@@ -21,6 +31,10 @@ export async function POST(req: Request) {
       include: {
         merchant: true,
         items: true,
+        payments: {
+          where: { method: "STRIPE" },
+          orderBy: { createdAt: "desc" },
+        },
       },
     });
 
@@ -35,57 +49,38 @@ export async function POST(req: Request) {
       );
     }
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    // Reuse an existing open Stripe Checkout Session if present, or expire/cancel stale ones
+    for (const existingPayment of order.payments) {
+      if (existingPayment.status === "PENDING" && existingPayment.stripeCheckoutSessionId) {
+        try {
+          const existingSession = await stripe.checkout.sessions.retrieve(
+            existingPayment.stripeCheckoutSessionId
+          );
+          if (
+            existingSession.status === "open" &&
+            existingSession.url &&
+            existingSession.amount_total === order.totalCents
+          ) {
+            return NextResponse.json({ checkoutUrl: existingSession.url, reused: true });
+          }
+          if (existingSession.status === "open") {
+            await stripe.checkout.sessions.expire(existingSession.id).catch(() => {});
+          }
+        } catch {
+          // Session may be unreadable or already expired
+        }
+
+        await prisma.payment.update({
+          where: { id: existingPayment.id },
+          data: { status: "CANCELLED" },
+        });
+      }
+    }
+
+    const appUrl = getAppUrl();
     const tokenQuery = order.guestAccessToken
       ? `&token=${encodeURIComponent(order.guestAccessToken)}`
       : "";
-    const stripe = getStripe();
-
-    if (!stripe) {
-      // Demo fallback when STRIPE_SECRET_KEY is not configured locally
-      if (parsed.data.simulateSuccess) {
-        const eventId = `evt_demo_stripe_${order.orderNumber}_${Date.now()}`;
-        const payment = await prisma.payment.create({
-          data: {
-            orderId: order.id,
-            method: "STRIPE",
-            status: "SUCCEEDED",
-            amountCents: order.totalCents,
-            currency: order.currency,
-            cardBrand: "visa",
-            cardLast4: "4242",
-            paidAt: new Date(),
-            events: {
-              create: {
-                provider: "STRIPE",
-                externalEventId: eventId,
-                type: "checkout.session.completed.demo",
-                payload: { demo: true, orderNumber: order.orderNumber },
-                processedAt: new Date(),
-              },
-            },
-          },
-        });
-
-        await prisma.order.update({
-          where: { id: order.id },
-          data: { status: "PAID" },
-        });
-
-        return NextResponse.json({
-          mode: "demo",
-          paid: true,
-          paymentId: payment.id,
-          redirectUrl: `${appUrl}/orders/${order.orderNumber}?paid=1${tokenQuery}`,
-        });
-      }
-
-      return NextResponse.json({
-        mode: "demo",
-        requiresDemoConfirm: true,
-        message: "STRIPE_SECRET_KEY is not configured. Use Demo Stripe Test Payment to complete checkout.",
-      });
-    }
 
     const lineItems = order.items.map((item) => ({
       price_data: {
@@ -113,17 +108,23 @@ export async function POST(req: Request) {
       });
     }
 
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      line_items: lineItems,
-      customer_email: order.contactEmail || undefined,
-      metadata: {
-        orderId: order.id,
-        orderNumber: order.orderNumber,
+    const attemptNumber = order.payments.length + 1;
+    const idempotencyKey = `sitnsavour_checkout_${order.id}_v${attemptNumber}`;
+
+    const session = await stripe.checkout.sessions.create(
+      {
+        mode: "payment",
+        line_items: lineItems,
+        customer_email: order.contactEmail || undefined,
+        metadata: {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+        },
+        success_url: `${appUrl}/orders/${order.orderNumber}?paid=1${tokenQuery}`,
+        cancel_url: `${appUrl}/checkout?order=${order.orderNumber}&cancelled=1${tokenQuery}`,
       },
-      success_url: `${appUrl}/orders/${order.orderNumber}?paid=1${tokenQuery}`,
-      cancel_url: `${appUrl}/checkout?order=${order.orderNumber}&cancelled=1`,
-    });
+      { idempotencyKey }
+    );
 
     await prisma.payment.create({
       data: {
@@ -136,12 +137,9 @@ export async function POST(req: Request) {
       },
     });
 
-    return NextResponse.json({
-      mode: "live",
-      checkoutUrl: session.url,
-    });
+    return NextResponse.json({ checkoutUrl: session.url });
   } catch (err) {
-    console.error("POST /api/checkout/stripe error:", err);
+    console.error("POST /api/checkout/stripe error:", err instanceof Error ? err.message : err);
     return NextResponse.json({ error: "Failed to initiate Stripe checkout" }, { status: 500 });
   }
 }

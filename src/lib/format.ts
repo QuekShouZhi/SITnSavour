@@ -47,6 +47,40 @@ export function isMerchantOpen(
 }
 
 /**
+ * Checks whether a takeaway pickup Date falls within the stall's opening hours in the outlet's timezone.
+ */
+export function isPickupTimeWithinHours(
+  pickupDate: Date,
+  opensAt: string,
+  closesAt: string,
+  timezone = "Asia/Singapore"
+): boolean {
+  try {
+    const timeStr = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(pickupDate);
+
+    const [pH, pM] = timeStr.split(":").map(Number);
+    const [openH, openM] = opensAt.split(":").map(Number);
+    const [closeH, closeM] = closesAt.split(":").map(Number);
+
+    const pMins = pH * 60 + pM;
+    const openMins = openH * 60 + openM;
+    const closeMins = closeH * 60 + closeM;
+
+    if (closeMins < openMins) {
+      return pMins >= openMins || pMins <= closeMins;
+    }
+    return pMins >= openMins && pMins <= closeMins;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Haversine distance in kilometers between two lat/lng coordinates.
  */
 export function haversineKm(

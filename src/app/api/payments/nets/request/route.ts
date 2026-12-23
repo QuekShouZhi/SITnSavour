@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requestNetsQr } from "@/lib/nets";
+import { isNetsConfigured, requestNetsQr } from "@/lib/nets";
 
 const schema = z.object({
   orderNumber: z.string().min(1),
@@ -9,6 +9,13 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   try {
+    if (!isNetsConfigured()) {
+      return NextResponse.json(
+        { error: "NETS QR payment is currently unavailable." },
+        { status: 503 }
+      );
+    }
+
     const body = await req.json();
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
@@ -31,9 +38,7 @@ export async function POST(req: Request) {
     }
 
     const qrResult = await requestNetsQr({
-      orderNumber: order.orderNumber,
       amountCents: order.totalCents,
-      merchantId: order.merchantId,
       mobileNumber: order.contactPhone,
     });
 
@@ -53,7 +58,7 @@ export async function POST(req: Request) {
       ...qrResult,
     });
   } catch (err) {
-    console.error("POST /api/payments/nets/request error:", err);
+    console.error("POST /api/payments/nets/request error:", err instanceof Error ? err.message : err);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to generate NETS QR" },
       { status: 500 }

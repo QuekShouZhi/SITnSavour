@@ -169,7 +169,7 @@ export default function PastOrdersPage() {
           <input
             value={guestContact}
             onChange={(e) => setGuestContact(e.target.value)}
-            placeholder="e.g. 91234567 or alex@sitnsavour.sg"
+            placeholder="Mobile number or email used at checkout"
             className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"
           />
           <input
@@ -212,7 +212,7 @@ export default function PastOrdersPage() {
           <Receipt className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 text-base font-bold text-slate-900">No orders displayed yet</h3>
           <p className="mt-1 text-sm text-slate-500">
-            Try looking up demo phone <code className="rounded bg-slate-100 px-1.5 py-0.5">91234567</code> or sign in with the demo account.
+            Enter your Order Number and matching phone number or email above, or sign in to view your account orders.
           </p>
         </div>
       ) : (

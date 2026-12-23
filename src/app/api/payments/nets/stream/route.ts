@@ -1,13 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import { getNetsBaseUrl, getNetsHeaders, isNetsMockMode } from "@/lib/nets";
+import { getNetsBaseUrl, getNetsHeaders, isNetsConfigured } from "@/lib/nets";
+import { markOrderPaid } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Server-side SSE proxy for NETS S2S Webhook:
- * GET {baseUrl}/v1/common/payments/nets/webhook?txn_retrieval_ref={retrievalRef}
- * Keeps api-key and project-id strictly on the server and marks the order PAID in Prisma on scan.
- */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const retrievalRef = searchParams.get("retrievalRef");
@@ -16,8 +12,8 @@ export async function GET(req: Request) {
     return new Response("Missing retrievalRef", { status: 400 });
   }
 
-  if (isNetsMockMode()) {
-    return new Response("NETS stream is only used in live/sandbox mode", { status: 400 });
+  if (!isNetsConfigured()) {
+    return new Response("NETS QR is not configured", { status: 503 });
   }
 
   const payment = await prisma.payment.findUnique({
@@ -44,7 +40,6 @@ export async function GET(req: Request) {
       const abortController = new AbortController();
       req.signal.addEventListener("abort", () => abortController.abort());
 
-      // Keep browser EventSource alive during the 5-minute scan window
       const heartbeat = setInterval(() => {
         try {
           controller.enqueue(encoder.encode(": keep-alive\n\n"));
@@ -93,28 +88,20 @@ export async function GET(req: Request) {
               const responseCode = String(data?.response_code || "");
 
               if (msg === "QR code scanned" && responseCode === "00") {
-                const eventId = `nets_s2s_${retrievalRef}_ok`;
-                await prisma.$transaction(async (tx) => {
-                  await tx.payment.update({
-                    where: { id: payment.id },
-                    data: { status: "SUCCEEDED", paidAt: new Date() },
-                  });
-                  await tx.order.update({
-                    where: { id: payment.orderId },
-                    data: { status: "PAID" },
-                  });
-                  await tx.paymentEvent.upsert({
-                    where: { externalEventId: eventId },
-                    update: {},
-                    create: {
-                      provider: "NETS_QR",
-                      externalEventId: eventId,
-                      type: "nets.s2s.scanned",
-                      payload: data,
-                      processedAt: new Date(),
-                      paymentId: payment.id,
-                    },
-                  });
+                const amountCents =
+                  data?.amt_in_dollars !== undefined && Number.isFinite(Number(data.amt_in_dollars))
+                    ? Math.round(Number(data.amt_in_dollars) * 100)
+                    : null;
+
+                await markOrderPaid({
+                  orderId: payment.orderId,
+                  paymentId: payment.id,
+                  provider: "NETS_QR",
+                  externalEventId: `nets_s2s_${retrievalRef}_ok`,
+                  eventType: "nets.s2s.scanned",
+                  payload: { message: msg, response_code: responseCode },
+                  verifiedAmountCents: amountCents,
+                  verifiedCurrency: "SGD",
                 });
 
                 sendEvent({
@@ -138,7 +125,7 @@ export async function GET(req: Request) {
         }
       } catch (err) {
         if (!abortController.signal.aborted) {
-          console.error("NETS SSE stream error:", err);
+          console.error("NETS SSE stream error:", err instanceof Error ? err.message : err);
           sendEvent({ status: "ERROR", message: "Stream disconnected" });
         }
       } finally {

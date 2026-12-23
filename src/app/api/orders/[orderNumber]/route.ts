@@ -5,8 +5,8 @@ import type { OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canAccessOrder, getCurrentUser, requireMerchantAccess } from "@/lib/auth";
 import { getStripe } from "@/lib/stripe";
+import { markOrderPaid } from "@/lib/payments";
 
-// Only forward fulfillment transitions are permitted via PATCH (PAID is set ONLY by verified payment code)
 const ALLOWED_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
   PAID: "PREPARING",
   PREPARING: "READY",
@@ -47,8 +47,8 @@ export async function GET(
       );
     }
 
-    // Server-side Stripe verification fallback when webhook hasn't arrived yet
-    if (order.status === "PENDING_PAYMENT") {
+    // Server-side Stripe verification backup (shared idempotent markOrderPaid with amount & currency checks)
+    if (order.status === "PENDING_PAYMENT" || order.status === "PAYMENT_FAILED") {
       const pendingStripePayment = order.payments.find(
         (p) => p.method === "STRIPE" && p.status === "PENDING" && p.stripeCheckoutSessionId
       );
@@ -79,42 +79,18 @@ export async function GET(
               }
             }
 
-            const eventId = `stripe_sync_${session.id}`;
-            await prisma.$transaction(async (tx) => {
-              await tx.payment.update({
-                where: { id: pendingStripePayment.id },
-                data: {
-                  status: "SUCCEEDED",
-                  stripePaymentIntentId: paymentIntentId,
-                  cardBrand,
-                  cardLast4,
-                  paidAt: new Date(),
-                },
-              });
-              await tx.order.update({
-                where: { id: order!.id },
-                data: { status: "PAID" },
-              });
-              await tx.orderStatusEvent.create({
-                data: {
-                  orderId: order!.id,
-                  fromStatus: "PENDING_PAYMENT",
-                  toStatus: "PAID",
-                  changedByUserId: null,
-                },
-              });
-              await tx.paymentEvent.upsert({
-                where: { externalEventId: eventId },
-                update: {},
-                create: {
-                  provider: "STRIPE",
-                  externalEventId: eventId,
-                  type: "checkout.session.verified_sync",
-                  payload: { sessionId: session.id, payment_status: session.payment_status },
-                  processedAt: new Date(),
-                  paymentId: pendingStripePayment.id,
-                },
-              });
+            await markOrderPaid({
+              orderId: order.id,
+              paymentId: pendingStripePayment.id,
+              provider: "STRIPE",
+              externalEventId: `stripe_sync_${session.id}`,
+              eventType: "checkout.session.verified_sync",
+              payload: { sessionId: session.id, payment_status: session.payment_status },
+              verifiedAmountCents: session.amount_total,
+              verifiedCurrency: session.currency,
+              stripePaymentIntentId: paymentIntentId,
+              cardBrand,
+              cardLast4,
             });
 
             order = await prisma.order.findUnique({
@@ -127,7 +103,10 @@ export async function GET(
             });
           }
         } catch (syncErr) {
-          console.error("Stripe session sync error:", syncErr);
+          console.error(
+            "Stripe session sync error:",
+            syncErr instanceof Error ? syncErr.message : syncErr
+          );
         }
       }
     }
@@ -136,12 +115,11 @@ export async function GET(
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
-    // Never expose raw guestAccessToken in GET responses
     const { guestAccessToken: _redacted, ...safeOrder } = order;
     void _redacted;
     return NextResponse.json({ order: safeOrder });
   } catch (err) {
-    console.error("GET /api/orders/[orderNumber] error:", err);
+    console.error("GET /api/orders/[orderNumber] error:", err instanceof Error ? err.message : err);
     return NextResponse.json({ error: "Failed to load order" }, { status: 500 });
   }
 }
@@ -209,7 +187,7 @@ export async function PATCH(
     void _redacted;
     return NextResponse.json({ order: safeOrder });
   } catch (err) {
-    console.error("PATCH /api/orders/[orderNumber] error:", err);
+    console.error("PATCH /api/orders/[orderNumber] error:", err instanceof Error ? err.message : err);
     return NextResponse.json({ error: "Failed to update order status" }, { status: 500 });
   }
 }

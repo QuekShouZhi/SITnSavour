@@ -8,16 +8,14 @@ import {
   QrCode,
   ShieldCheck,
   Clock,
-  CheckCircle2,
-  XCircle,
   ArrowLeft,
   Loader2,
+  RotateCcw,
 } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 import { formatCents } from "@/lib/format";
 
 interface NetsSession {
-  mode: "live" | "mock";
   retrievalRef: string;
   qrCodeDataUrl: string;
   expiresInSeconds: number;
@@ -42,14 +40,30 @@ export default function CheckoutPage() {
   const [contactPhone, setContactPhone] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Payment modals state
+  // Cancelled order retry state (preserves cart and retries payment on the same order)
+  const [retryOrderNumber, setRetryOrderNumber] = useState<string | null>(null);
+  const [guestAccessToken, setGuestAccessToken] = useState<string | null>(null);
+
+  // NETS QR modal state
   const [netsSession, setNetsSession] = useState<NetsSession | null>(null);
   const [netsCountdown, setNetsCountdown] = useState(300);
   const [netsProcessing, setNetsProcessing] = useState(false);
-  const [stripeDemoOrderNumber, setStripeDemoOrderNumber] = useState<string | null>(null);
-  const [guestAccessToken, setGuestAccessToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      const cancelledOrder = qs.get("order");
+      const cancelled = qs.get("cancelled");
+      const token = qs.get("token");
+      if (cancelledOrder && cancelled === "1") {
+        setRetryOrderNumber(cancelledOrder);
+        if (token) setGuestAccessToken(token);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -58,7 +72,6 @@ export default function CheckoutPage() {
     }
   }, [user, contactPhone, contactEmail]);
 
-  // Default pickup slot when takeaway is chosen
   const pickupSlots = useMemo(() => {
     const slots: { label: string; iso: string }[] = [];
     const now = new Date();
@@ -80,12 +93,12 @@ export default function CheckoutPage() {
     }
   }, [cart.diningOption, cart.pickupTime, pickupSlots, setPickupTime]);
 
-  // NETS QR countdown timer + auto-query on 5-minute timeout (per NETS Release 4.1 UAT)
+  // NETS QR countdown timer + auto-query on 5-minute timeout
   useEffect(() => {
     if (!netsSession) return;
     if (netsCountdown <= 0) {
-      if (netsSession.mode === "live" && !netsProcessing) {
-        handleConfirmNets("confirm", 1);
+      if (!netsProcessing) {
+        handleCheckNetsStatus(1);
       }
       return;
     }
@@ -96,9 +109,9 @@ export default function CheckoutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [netsSession, netsCountdown]);
 
-  // Listen to server-proxied NETS S2S Webhook SSE stream in live/sandbox mode
+  // Listen to server-proxied NETS S2S Webhook SSE stream
   useEffect(() => {
-    if (!netsSession || netsSession.mode !== "live") return;
+    if (!netsSession) return;
     const es = new EventSource(
       `/api/payments/nets/stream?retrievalRef=${encodeURIComponent(netsSession.retrievalRef)}`
     );
@@ -116,10 +129,10 @@ export default function CheckoutPage() {
           router.push(`/orders/${data.orderNumber}?paid=1${tokenQs}`);
         } else if (data.status === "TIMEOUT") {
           es.close();
-          handleConfirmNets("confirm", 1);
+          handleCheckNetsStatus(1);
         }
       } catch {
-        // Ignore malformed messages
+        // Ignore malformed lines
       }
     };
 
@@ -128,6 +141,57 @@ export default function CheckoutPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [netsSession]);
+
+  async function initiatePayment(orderNumber: string, orderGuestToken: string | null) {
+    if (paymentMethod === "STRIPE") {
+      const stripeRes = await fetch("/api/checkout/stripe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderNumber }),
+      });
+      const stripeJson = await stripeRes.json();
+      if (!stripeRes.ok || !stripeJson.checkoutUrl) {
+        setError(stripeJson.error || "Unable to start Stripe checkout.");
+        return;
+      }
+      // Do NOT clear cart until Stripe payment is confirmed on the order page
+      window.location.href = stripeJson.checkoutUrl;
+      return;
+    }
+
+    const netsRes = await fetch("/api/payments/nets/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderNumber }),
+    });
+    const netsJson = await netsRes.json();
+    if (!netsRes.ok) {
+      setError(netsJson.error || "Unable to generate NETS QR code.");
+      return;
+    }
+    setStatusNotice(null);
+    setNetsCountdown(netsJson.expiresInSeconds || 300);
+    setNetsSession({
+      retrievalRef: netsJson.retrievalRef,
+      qrCodeDataUrl: netsJson.qrCodeDataUrl,
+      expiresInSeconds: netsJson.expiresInSeconds,
+      orderNumber,
+      guestAccessToken: orderGuestToken,
+    });
+  }
+
+  async function handleRetryExistingOrder() {
+    if (!retryOrderNumber) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await initiatePayment(retryOrderNumber, guestAccessToken);
+    } catch {
+      setError("Network error while retrying payment.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handlePlaceOrder(e: React.FormEvent) {
     e.preventDefault();
@@ -153,7 +217,6 @@ export default function CheckoutPage() {
 
     setSubmitting(true);
     try {
-      // 1. Create server-validated PENDING_PAYMENT order
       const orderRes = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -179,51 +242,9 @@ export default function CheckoutPage() {
       const orderNumber: string = orderJson.order.orderNumber;
       const orderGuestToken: string | null = orderJson.order.guestAccessToken ?? null;
       setGuestAccessToken(orderGuestToken);
+      setRetryOrderNumber(orderNumber);
 
-      // 2. Initiate chosen payment provider
-      if (paymentMethod === "STRIPE") {
-        const stripeRes = await fetch("/api/checkout/stripe", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderNumber }),
-        });
-        const stripeJson = await stripeRes.json();
-        if (!stripeRes.ok) {
-          setError(stripeJson.error || "Unable to start Stripe checkout");
-          return;
-        }
-
-        if (stripeJson.checkoutUrl) {
-          clearCart();
-          window.location.href = stripeJson.checkoutUrl;
-          return;
-        }
-
-        if (stripeJson.requiresDemoConfirm) {
-          setStripeDemoOrderNumber(orderNumber);
-          return;
-        }
-      } else {
-        const netsRes = await fetch("/api/payments/nets/request", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderNumber }),
-        });
-        const netsJson = await netsRes.json();
-        if (!netsRes.ok) {
-          setError(netsJson.error || "Unable to generate NETS QR code");
-          return;
-        }
-        setNetsCountdown(netsJson.expiresInSeconds || 300);
-        setNetsSession({
-          mode: netsJson.mode,
-          retrievalRef: netsJson.retrievalRef,
-          qrCodeDataUrl: netsJson.qrCodeDataUrl,
-          expiresInSeconds: netsJson.expiresInSeconds,
-          orderNumber,
-          guestAccessToken: orderGuestToken,
-        });
-      }
+      await initiatePayment(orderNumber, orderGuestToken);
     } catch {
       setError("Network error while creating checkout.");
     } finally {
@@ -231,68 +252,41 @@ export default function CheckoutPage() {
     }
   }
 
-  async function handleConfirmNets(
-    action: "confirm" | "fail",
-    frontendTimeoutStatus: 0 | 1 = 0
-  ) {
+  async function handleCheckNetsStatus(frontendTimeoutStatus: 0 | 1 = 0) {
     if (!netsSession) return;
     setNetsProcessing(true);
+    setStatusNotice(null);
     try {
       const res = await fetch("/api/payments/nets/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           retrievalRef: netsSession.retrievalRef,
-          action,
           frontendTimeoutStatus,
         }),
       });
       const data = await res.json();
-      if (data.paid) {
+      if (data.state === "paid" || data.paid) {
         clearCart();
         showToast("NETS QR payment confirmed!");
         const tokenQs = netsSession.guestAccessToken
           ? `&token=${encodeURIComponent(netsSession.guestAccessToken)}`
           : "";
         router.push(`/orders/${data.orderNumber}?paid=1${tokenQs}`);
+      } else if (data.state === "pending") {
+        setStatusNotice("Payment is still pending. Please scan the QR code with your banking app.");
       } else {
         setNetsSession(null);
-        setError("NETS QR payment failed or was cancelled. You can try again.");
+        setError("NETS QR payment failed or timed out. You can try payment again below.");
       }
     } catch {
-      setError("Could not verify NETS payment.");
+      setStatusNotice("Could not reach NETS right now. Please try checking again.");
     } finally {
       setNetsProcessing(false);
     }
   }
 
-  async function handleSimulateStripeSuccess() {
-    if (!stripeDemoOrderNumber) return;
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/checkout/stripe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderNumber: stripeDemoOrderNumber,
-          simulateSuccess: true,
-        }),
-      });
-      const data = await res.json();
-      if (data.paid) {
-        clearCart();
-        showToast("Stripe test payment succeeded!");
-        const tokenQs = guestAccessToken
-          ? `&token=${encodeURIComponent(guestAccessToken)}`
-          : "";
-        router.push(`/orders/${stripeDemoOrderNumber}?paid=1${tokenQs}`);
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  if (cart.items.length === 0 && !netsSession && !stripeDemoOrderNumber) {
+  if (cart.items.length === 0 && !netsSession && !retryOrderNumber) {
     return (
       <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-10 text-center">
         <h1 className="text-xl font-bold text-slate-900">Your cart is empty</h1>
@@ -324,8 +318,30 @@ export default function CheckoutPage() {
 
       <h1 className="text-2xl font-extrabold text-slate-900">Checkout</h1>
 
+      {retryOrderNumber && (
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-sm font-bold text-amber-950">
+              Payment not completed for order #{retryOrderNumber}
+            </p>
+            <p className="text-xs text-amber-800">
+              Your cart is still saved. Choose your payment method below and try payment again for
+              the same order.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleRetryExistingOrder}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Try payment again
+          </button>
+        </div>
+      )}
+
       <form onSubmit={handlePlaceOrder} className="grid gap-6 lg:grid-cols-5">
-        {/* Left: Details & Payment Method */}
         <div className="space-y-6 lg:col-span-3">
           {/* Dining Option */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -380,7 +396,7 @@ export default function CheckoutPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="text-base font-bold text-slate-900">2. Contact Details</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Used for collection updates and guest order history lookup.
+              Used for collection updates and guest order lookup.
             </p>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
@@ -390,7 +406,7 @@ export default function CheckoutPage() {
                 <input
                   type="tel"
                   maxLength={8}
-                  placeholder="91234567"
+                  placeholder="8-digit mobile number"
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value.replace(/\D/g, ""))}
                   className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-red-500 focus:outline-none"
@@ -555,8 +571,9 @@ export default function CheckoutPage() {
 
             <h2 className="mt-3 text-xl font-extrabold text-slate-900">Scan to Pay</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Scan with your NetsPay or banking app to pay{" "}
-              <strong className="text-slate-900">{formatCents(totalCents)}</strong>.
+              Scan with your banking or NetsPay app to pay{" "}
+              <strong className="text-slate-900">{formatCents(totalCents)}</strong>. Please stay on
+              this page until payment completes.
             </p>
 
             <div className="mx-auto mt-5 flex h-60 w-60 items-center justify-center rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-inner">
@@ -576,78 +593,25 @@ export default function CheckoutPage() {
               Ref: {netsSession.retrievalRef}
             </p>
 
-            {netsSession.mode === "mock" && (
-              <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-left">
-                <p className="text-xs font-bold text-amber-900">Sandbox Simulator Mode</p>
-                <p className="mt-0.5 text-[11px] text-amber-800">
-                  Use the buttons below to simulate a NetsPay scan callback end-to-end.
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button
-                    disabled={netsProcessing}
-                    onClick={() => handleConfirmNets("confirm")}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Simulate Paid
-                  </button>
-                  <button
-                    disabled={netsProcessing}
-                    onClick={() => handleConfirmNets("fail")}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-300 disabled:opacity-60"
-                  >
-                    <XCircle className="h-4 w-4" />
-                    Simulate Fail
-                  </button>
-                </div>
-              </div>
+            {statusNotice && (
+              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                {statusNotice}
+              </p>
             )}
 
-            {netsSession.mode === "live" && (
-              <button
-                disabled={netsProcessing}
-                onClick={() => handleConfirmNets("confirm")}
-                className="mt-5 w-full rounded-xl bg-blue-700 py-3 text-sm font-bold text-white hover:bg-blue-800"
-              >
-                I Have Completed Payment
-              </button>
-            )}
+            <button
+              disabled={netsProcessing}
+              onClick={() => handleCheckNetsStatus(0)}
+              className="mt-5 w-full rounded-xl bg-blue-700 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              {netsProcessing ? "Checking status..." : "I Have Completed Payment"}
+            </button>
 
             <button
               onClick={() => setNetsSession(null)}
               className="mt-3 text-xs font-semibold text-slate-500 hover:text-slate-800"
             >
               Cancel & choose another payment method
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Stripe Local Demo Modal (when STRIPE_SECRET_KEY is not set) */}
-      {stripeDemoOrderNumber && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600">
-              <CreditCard className="h-6 w-6" />
-            </div>
-            <h2 className="mt-3 text-xl font-extrabold text-slate-900">Stripe Test Mode</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Add your <code className="rounded bg-slate-100 px-1">STRIPE_SECRET_KEY</code> to{" "}
-              <code className="rounded bg-slate-100 px-1">.env.local</code> for hosted Stripe
-              Checkout, or simulate a successful Visa •••• 4242 webhook below.
-            </p>
-            <button
-              disabled={submitting}
-              onClick={handleSimulateStripeSuccess}
-              className="mt-5 w-full rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              {submitting ? "Completing..." : `Simulate Stripe Payment (${formatCents(totalCents)})`}
-            </button>
-            <button
-              onClick={() => setStripeDemoOrderNumber(null)}
-              className="mt-3 text-xs font-semibold text-slate-500 hover:text-slate-800"
-            >
-              Cancel
             </button>
           </div>
         </div>

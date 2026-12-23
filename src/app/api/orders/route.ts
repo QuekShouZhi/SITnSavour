@@ -3,7 +3,12 @@ import { randomBytes } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { APP_CURRENCY, generateOrderNumber } from "@/lib/format";
+import {
+  APP_CURRENCY,
+  generateOrderNumber,
+  isMerchantOpen,
+  isPickupTimeWithinHours,
+} from "@/lib/format";
 import { enforceRateLimit } from "@/lib/rate-limit";
 
 const createOrderSchema = z.object({
@@ -126,7 +131,41 @@ export async function POST(req: Request) {
     });
 
     if (!merchant || !merchant.isActive) {
-      return NextResponse.json({ error: "Merchant is unavailable" }, { status: 404 });
+      return NextResponse.json({ error: "This stall is currently unavailable." }, { status: 404 });
+    }
+
+    if (!isMerchantOpen(merchant.opensAt, merchant.closesAt, merchant.outlet.timezone)) {
+      return NextResponse.json(
+        {
+          error: `${merchant.name} is currently closed (operating hours: ${merchant.opensAt}–${merchant.closesAt}).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (data.type === "TAKEAWAY" && data.pickupTime) {
+      const pickupDate = new Date(data.pickupTime);
+      if (pickupDate.getTime() < Date.now() - 60_000) {
+        return NextResponse.json(
+          { error: "Pickup time cannot be in the past." },
+          { status: 400 }
+        );
+      }
+      if (
+        !isPickupTimeWithinHours(
+          pickupDate,
+          merchant.opensAt,
+          merchant.closesAt,
+          merchant.outlet.timezone
+        )
+      ) {
+        return NextResponse.json(
+          {
+            error: `Pickup time must be within operating hours (${merchant.opensAt}–${merchant.closesAt}).`,
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const itemIds = [...new Set(data.items.map((i) => i.menuItemId))];
