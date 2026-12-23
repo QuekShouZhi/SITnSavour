@@ -143,7 +143,7 @@ export function AuthModal() {
             <input
               type="password"
               required
-              minLength={6}
+              minLength={mode === "register" ? 8 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"

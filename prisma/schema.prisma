@@ -48,22 +48,46 @@ enum PaymentMethod {
   NETS_QR
 }
 
+enum Role {
+  CUSTOMER
+  KITCHEN
+  ADMIN
+}
+
 // ───────────── Models ─────────────
 
 model User {
-  id           String   @id @default(cuid())
-  firstName    String
-  lastName     String
-  email        String   @unique
-  phone        String?
-  passwordHash String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  firstName          String
+  lastName           String
+  email              String   @unique
+  phone              String?
+  passwordHash       String?
+  role               Role     @default(CUSTOMER)
+  isActive           Boolean  @default(true)
+  mustChangePassword Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  orders   Order[]
-  sessions Session[]
+  orders        Order[]
+  sessions      Session[]
+  merchantStaff MerchantStaff[]
+  statusEvents  OrderStatusEvent[]
 
   @@map("users")
+}
+
+model MerchantStaff {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, merchantId])
+  @@index([merchantId])
+  @@map("merchant_staff")
 }
 
 model Session {
@@ -117,6 +141,7 @@ model Merchant {
 
   menuItems MenuItem[]
   orders    Order[]
+  staff     MerchantStaff[]
 
   @@index([outletId])
   @@map("merchants")
@@ -153,8 +178,9 @@ model Order {
   pickupTime  DateTime? // required when type = TAKEAWAY (enforced in app logic)
 
   // Contact details – allows guest checkout without an account
-  contactEmail String?
-  contactPhone String?
+  contactEmail     String?
+  contactPhone     String?
+  guestAccessToken String? @unique
 
   // Totals are recomputed on the server from DB prices, never trusted from the client
   currency         String
@@ -170,13 +196,28 @@ model Order {
   merchantId String
   merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
 
-  items    OrderItem[]
-  payments Payment[]
+  items        OrderItem[]
+  payments     Payment[]
+  statusEvents OrderStatusEvent[]
 
   @@index([merchantId, createdAt]) // analytics (Trends) queries
   @@index([userId, createdAt]) // past orders
   @@index([status])
   @@map("orders")
+}
+
+model OrderStatusEvent {
+  id              String       @id @default(cuid())
+  orderId         String
+  order           Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus      OrderStatus?
+  toStatus        OrderStatus
+  changedByUserId String?
+  changedByUser   User?        @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_status_events")
 }
 
 /// Line item with a price snapshot, so editing a menu never rewrites order history.

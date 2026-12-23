@@ -12,12 +12,15 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:dev": "tsx prisma/seed-dev.ts",
     "db:cleanup-demo": "tsx prisma/cleanup-demo.ts",
+    "db:create-admin": "tsx prisma/create-admin.ts",
     "db:studio": "prisma studio"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.148",
     "@ai-sdk/react": "^4.0.213",
     "@prisma/client": "^6.19.3",
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "ai": "^7.1.17",
     "lucide-react": "^1.95.0",
     "next": "15.5.29",

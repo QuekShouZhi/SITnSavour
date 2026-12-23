@@ -36,6 +36,9 @@ export async function POST(req: Request) {
     }
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const tokenQuery = order.guestAccessToken
+      ? `&token=${encodeURIComponent(order.guestAccessToken)}`
+      : "";
     const stripe = getStripe();
 
     if (!stripe) {
@@ -73,7 +76,7 @@ export async function POST(req: Request) {
           mode: "demo",
           paid: true,
           paymentId: payment.id,
-          redirectUrl: `${appUrl}/orders/${order.orderNumber}?paid=1`,
+          redirectUrl: `${appUrl}/orders/${order.orderNumber}?paid=1${tokenQuery}`,
         });
       }
 
@@ -118,7 +121,7 @@ export async function POST(req: Request) {
         orderId: order.id,
         orderNumber: order.orderNumber,
       },
-      success_url: `${appUrl}/orders/${order.orderNumber}?paid=1`,
+      success_url: `${appUrl}/orders/${order.orderNumber}?paid=1${tokenQuery}`,
       cancel_url: `${appUrl}/checkout?order=${order.orderNumber}&cancelled=1`,
     });
 

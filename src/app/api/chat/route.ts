@@ -4,7 +4,8 @@ import { generateText, stepCountIs, tool } from "ai";
 import { google } from "@ai-sdk/google";
 import { prisma } from "@/lib/prisma";
 import { formatCents, isMerchantOpen } from "@/lib/format";
-import { getCurrentUser } from "@/lib/auth";
+import { canAccessOrder, getCurrentUser } from "@/lib/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
 const chatRequestSchema = z.object({
   messages: z.array(
@@ -33,6 +34,9 @@ interface CartActionPayload {
 }
 
 export async function POST(req: Request) {
+  const limited = await enforceRateLimit(req, "chat");
+  if (limited) return limited;
+
   try {
     const body = await req.json();
     const parsed = chatRequestSchema.safeParse(body);
@@ -106,11 +110,21 @@ Keep answers concise, helpful, and format with Markdown (**bold** for item names
               orderNumber: z.string(),
             }),
             execute: async ({ orderNumber }) => {
+              if (!user) {
+                return {
+                  found: false,
+                  requiresAuth: true,
+                  message:
+                    "Sign in to check your orders here, or use the Past Orders page with your Order Number and matching phone/email.",
+                };
+              }
               const order = await prisma.order.findUnique({
                 where: { orderNumber: orderNumber.trim().toUpperCase() },
                 include: { merchant: { include: { outlet: true } }, items: true },
               });
-              if (!order) return { found: false };
+              if (!order || !canAccessOrder(order, user)) {
+                return { found: false };
+              }
               return {
                 found: true,
                 orderNumber: order.orderNumber,
@@ -188,17 +202,26 @@ Keep answers concise, helpful, and format with Markdown (**bold** for item names
     // Smart Prisma-backed local assistant fallback (works without external LLM key!)
     const lower = latestUserMessage.toLowerCase();
 
-    // 1. Check Order Status query (e.g., SIT-1004)
+    // 1. Check Order Status query (e.g., SIT-1004) — enforces same RBAC/ownership rules
     const orderMatch = latestUserMessage.match(/SIT-\d{4}[A-Z]?/i);
     if (orderMatch) {
+      if (!user) {
+        return NextResponse.json({
+          reply:
+            "For your privacy, please **sign in** to check order status in chat, or look it up on the **Past Orders** page using your Order Number and matching phone/email.",
+          orderLink: "/orders",
+          provider: "local",
+        });
+      }
       const code = orderMatch[0].toUpperCase();
       const order = await prisma.order.findUnique({
         where: { orderNumber: code },
         include: { merchant: { include: { outlet: true } }, items: true },
       });
-      if (!order) {
+      if (!order || !canAccessOrder(order, user)) {
         return NextResponse.json({
-          reply: `I couldn't find an order with code **${code}**. Double-check your order number or view all your orders on the Past Orders page.`,
+          reply: `I couldn't find an order **${code}** linked to your account. Check the **Past Orders** page if you placed it as a guest.`,
+          orderLink: "/orders",
           provider: "local",
         });
       }

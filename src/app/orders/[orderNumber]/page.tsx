@@ -62,13 +62,24 @@ export default function OrderDetailPage() {
   const params = useParams<{ orderNumber: string }>();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   const fetchOrder = useCallback(async () => {
     try {
-      const res = await fetch(`/api/orders/${params.orderNumber}`);
+      const token =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("token")
+          : null;
+      const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+      const res = await fetch(`/api/orders/${params.orderNumber}${qs}`);
       if (res.ok) {
         const data = await res.json();
         setOrder(data.order);
+        setAccessError(null);
+      } else if (res.status === 401 || res.status === 403) {
+        setAccessError(
+          "This order is private. Sign in with the account that placed it, or look it up on the Past Orders page with your Order Number and matching contact."
+        );
       }
     } finally {
       setLoading(false);
@@ -88,7 +99,10 @@ export default function OrderDetailPage() {
   if (!order) {
     return (
       <div className="mx-auto max-w-lg rounded-3xl border border-slate-200 bg-white p-10 text-center">
-        <h1 className="text-xl font-bold text-slate-900">Order not found</h1>
+        <h1 className="text-xl font-bold text-slate-900">
+          {accessError ? "Order access restricted" : "Order not found"}
+        </h1>
+        {accessError && <p className="mt-2 text-sm text-slate-500">{accessError}</p>}
         <Link href="/orders" className="mt-4 inline-block text-sm font-semibold text-red-600 hover:underline">
           Go to Past Orders
         </Link>

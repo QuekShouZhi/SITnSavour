@@ -18,6 +18,7 @@ import { formatCents } from "@/lib/format";
 interface PastOrder {
   id: string;
   orderNumber: string;
+  guestAccessToken?: string | null;
   type: "DINE_IN" | "TAKEAWAY";
   status: string;
   totalCents: number;
@@ -89,11 +90,11 @@ export default function PastOrdersPage() {
 
   function handleGuestLookup(e: React.FormEvent) {
     e.preventDefault();
-    if (!guestContact.trim()) {
-      setLookupError("Enter your 8-digit phone number or email.");
+    if (!guestContact.trim() || !guestOrderNo.trim()) {
+      setLookupError("Please enter both your Order Number and matching mobile number or email.");
       return;
     }
-    loadOrders(guestContact.trim(), guestOrderNo.trim() || undefined);
+    loadOrders(guestContact.trim(), guestOrderNo.trim());
   }
 
   function handleReorder(order: PastOrder) {
@@ -174,8 +175,8 @@ export default function PastOrdersPage() {
           <input
             value={guestOrderNo}
             onChange={(e) => setGuestOrderNo(e.target.value)}
-            placeholder="Order # (optional, e.g. SIT-1001)"
-            className="rounded-xl border border-slate-200 px-3 py-2 text-sm sm:w-56 focus:border-red-500 focus:outline-none"
+            placeholder="Order # (required, e.g. SIT-1234A)"
+            className="rounded-xl border border-slate-200 px-3 py-2 text-sm sm:w-64 focus:border-red-500 focus:outline-none"
           />
           <button
             type="submit"
@@ -285,7 +286,11 @@ export default function PastOrdersPage() {
 
                 <div className="mt-4 flex flex-wrap items-center justify-end gap-2 pt-2">
                   <Link
-                    href={`/orders/${order.orderNumber}`}
+                    href={
+                      order.guestAccessToken
+                        ? `/orders/${order.orderNumber}?token=${encodeURIComponent(order.guestAccessToken)}`
+                        : `/orders/${order.orderNumber}`
+                    }
                     className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     Track / Receipt

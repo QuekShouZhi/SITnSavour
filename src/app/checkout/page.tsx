@@ -22,6 +22,7 @@ interface NetsSession {
   qrCodeDataUrl: string;
   expiresInSeconds: number;
   orderNumber: string;
+  guestAccessToken?: string | null;
 }
 
 export default function CheckoutPage() {
@@ -48,6 +49,7 @@ export default function CheckoutPage() {
   const [netsCountdown, setNetsCountdown] = useState(300);
   const [netsProcessing, setNetsProcessing] = useState(false);
   const [stripeDemoOrderNumber, setStripeDemoOrderNumber] = useState<string | null>(null);
+  const [guestAccessToken, setGuestAccessToken] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -108,7 +110,10 @@ export default function CheckoutPage() {
           es.close();
           clearCart();
           showToast("NETS QR payment confirmed!");
-          router.push(`/orders/${data.orderNumber}?paid=1`);
+          const tokenQs = netsSession.guestAccessToken
+            ? `&token=${encodeURIComponent(netsSession.guestAccessToken)}`
+            : "";
+          router.push(`/orders/${data.orderNumber}?paid=1${tokenQs}`);
         } else if (data.status === "TIMEOUT") {
           es.close();
           handleConfirmNets("confirm", 1);
@@ -172,6 +177,8 @@ export default function CheckoutPage() {
       }
 
       const orderNumber: string = orderJson.order.orderNumber;
+      const orderGuestToken: string | null = orderJson.order.guestAccessToken ?? null;
+      setGuestAccessToken(orderGuestToken);
 
       // 2. Initiate chosen payment provider
       if (paymentMethod === "STRIPE") {
@@ -214,6 +221,7 @@ export default function CheckoutPage() {
           qrCodeDataUrl: netsJson.qrCodeDataUrl,
           expiresInSeconds: netsJson.expiresInSeconds,
           orderNumber,
+          guestAccessToken: orderGuestToken,
         });
       }
     } catch {
@@ -243,7 +251,10 @@ export default function CheckoutPage() {
       if (data.paid) {
         clearCart();
         showToast("NETS QR payment confirmed!");
-        router.push(`/orders/${data.orderNumber}?paid=1`);
+        const tokenQs = netsSession.guestAccessToken
+          ? `&token=${encodeURIComponent(netsSession.guestAccessToken)}`
+          : "";
+        router.push(`/orders/${data.orderNumber}?paid=1${tokenQs}`);
       } else {
         setNetsSession(null);
         setError("NETS QR payment failed or was cancelled. You can try again.");
@@ -271,7 +282,10 @@ export default function CheckoutPage() {
       if (data.paid) {
         clearCart();
         showToast("Stripe test payment succeeded!");
-        router.push(`/orders/${stripeDemoOrderNumber}?paid=1`);
+        const tokenQs = guestAccessToken
+          ? `&token=${encodeURIComponent(guestAccessToken)}`
+          : "";
+        router.push(`/orders/${stripeDemoOrderNumber}?paid=1${tokenQs}`);
       }
     } finally {
       setSubmitting(false);

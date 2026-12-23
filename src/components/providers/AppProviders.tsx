@@ -9,6 +9,9 @@ export interface AuthUser {
   lastName: string;
   email: string;
   phone: string | null;
+  role: "CUSTOMER" | "KITCHEN" | "ADMIN";
+  mustChangePassword?: boolean;
+  merchantIds?: string[];
 }
 
 interface MerchantMeta {

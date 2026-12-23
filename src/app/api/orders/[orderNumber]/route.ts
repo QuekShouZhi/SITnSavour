@@ -1,19 +1,32 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { z } from "zod";
+import type { OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { canAccessOrder, getCurrentUser, requireMerchantAccess } from "@/lib/auth";
 import { getStripe } from "@/lib/stripe";
 
+// Only forward fulfillment transitions are permitted via PATCH (PAID is set ONLY by verified payment code)
+const ALLOWED_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
+  PAID: "PREPARING",
+  PREPARING: "READY",
+  READY: "COMPLETED",
+};
+
 const updateStatusSchema = z.object({
-  status: z.enum(["PAID", "PREPARING", "READY", "COMPLETED", "CANCELLED"]),
+  status: z.enum(["PREPARING", "READY", "COMPLETED"]),
 });
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ orderNumber: string }> }
 ) {
   try {
     const { orderNumber } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const guestToken = searchParams.get("token") || req.headers.get("x-order-token");
+    const user = await getCurrentUser();
+
     let order = await prisma.order.findUnique({
       where: { orderNumber },
       include: {
@@ -27,8 +40,14 @@ export async function GET(
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
-    // Server-side Stripe verification fallback: if webhook hasn't arrived yet (e.g. localhost without Stripe CLI),
-    // verify session.payment_status directly with Stripe's API using our secret key.
+    if (!canAccessOrder(order, user, guestToken)) {
+      return NextResponse.json(
+        { error: user ? "Forbidden" : "Authentication or valid order access token required" },
+        { status: user ? 403 : 401 }
+      );
+    }
+
+    // Server-side Stripe verification fallback when webhook hasn't arrived yet
     if (order.status === "PENDING_PAYMENT") {
       const pendingStripePayment = order.payments.find(
         (p) => p.method === "STRIPE" && p.status === "PENDING" && p.stripeCheckoutSessionId
@@ -76,6 +95,14 @@ export async function GET(
                 where: { id: order!.id },
                 data: { status: "PAID" },
               });
+              await tx.orderStatusEvent.create({
+                data: {
+                  orderId: order!.id,
+                  fromStatus: "PENDING_PAYMENT",
+                  toStatus: "PAID",
+                  changedByUserId: null,
+                },
+              });
               await tx.paymentEvent.upsert({
                 where: { externalEventId: eventId },
                 update: {},
@@ -105,7 +132,14 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({ order });
+    if (!order) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    // Never expose raw guestAccessToken in GET responses
+    const { guestAccessToken: _redacted, ...safeOrder } = order;
+    void _redacted;
+    return NextResponse.json({ order: safeOrder });
   } catch (err) {
     console.error("GET /api/orders/[orderNumber] error:", err);
     return NextResponse.json({ error: "Failed to load order" }, { status: 500 });
@@ -121,19 +155,59 @@ export async function PATCH(
     const body = await req.json();
     const parsed = updateStatusSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid status. Allowed targets: PREPARING, READY, COMPLETED." },
+        { status: 400 }
+      );
     }
 
-    const order = await prisma.order.update({
+    const existing = await prisma.order.findUnique({
       where: { orderNumber },
-      data: { status: parsed.data.status },
-      include: {
-        merchant: { include: { outlet: true } },
-        items: true,
-      },
+      select: { id: true, merchantId: true, status: true },
     });
 
-    return NextResponse.json({ order });
+    if (!existing) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    const auth = await requireMerchantAccess(existing.merchantId);
+    if (auth.error) return auth.error;
+
+    const expectedNext = ALLOWED_TRANSITIONS[existing.status];
+    if (expectedNext !== parsed.data.status) {
+      return NextResponse.json(
+        {
+          error: `Invalid transition from ${existing.status} to ${parsed.data.status}.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const order = await prisma.$transaction(async (tx) => {
+      const updated = await tx.order.update({
+        where: { id: existing.id },
+        data: { status: parsed.data.status },
+        include: {
+          merchant: { include: { outlet: true } },
+          items: true,
+        },
+      });
+
+      await tx.orderStatusEvent.create({
+        data: {
+          orderId: existing.id,
+          fromStatus: existing.status,
+          toStatus: parsed.data.status,
+          changedByUserId: auth.user.id,
+        },
+      });
+
+      return updated;
+    });
+
+    const { guestAccessToken: _redacted, ...safeOrder } = order;
+    void _redacted;
+    return NextResponse.json({ order: safeOrder });
   } catch (err) {
     console.error("PATCH /api/orders/[orderNumber] error:", err);
     return NextResponse.json({ error: "Failed to update order status" }, { status: 500 });

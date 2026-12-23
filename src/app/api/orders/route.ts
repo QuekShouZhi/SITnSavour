@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { randomBytes } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { APP_CURRENCY, generateOrderNumber } from "@/lib/format";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
 const createOrderSchema = z.object({
   merchantId: z.string().min(1),
@@ -33,7 +35,18 @@ export async function GET(req: Request) {
     const orderNumber = searchParams.get("orderNumber")?.trim().toUpperCase();
     const contact = searchParams.get("contact")?.trim();
 
-    if (orderNumber && contact) {
+    // Guest lookup: MUST provide BOTH orderNumber AND matching email/phone
+    if (orderNumber || contact) {
+      const limited = await enforceRateLimit(req, "order_lookup");
+      if (limited) return limited;
+
+      if (!orderNumber || !contact) {
+        return NextResponse.json(
+          { error: "Both Order Number and matching mobile number or email are required." },
+          { status: 400 }
+        );
+      }
+
       const orders = await prisma.order.findMany({
         where: {
           orderNumber,
@@ -49,25 +62,7 @@ export async function GET(req: Request) {
         },
         orderBy: { createdAt: "desc" },
       });
-      return NextResponse.json({ orders });
-    }
 
-    if (contact && !orderNumber) {
-      const orders = await prisma.order.findMany({
-        where: {
-          OR: [
-            { contactPhone: contact },
-            { contactEmail: { equals: contact, mode: "insensitive" } },
-          ],
-        },
-        include: {
-          merchant: { include: { outlet: true } },
-          items: true,
-          payments: { orderBy: { createdAt: "desc" }, take: 1 },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 30,
-      });
       return NextResponse.json({ orders });
     }
 
@@ -75,14 +70,9 @@ export async function GET(req: Request) {
       return NextResponse.json({ orders: [], requiresLookup: true });
     }
 
+    // Signed-in users ONLY see orders linked to their verified userId
     const orders = await prisma.order.findMany({
-      where: {
-        OR: [
-          { userId: user.id },
-          { contactEmail: { equals: user.email, mode: "insensitive" } },
-          ...(user.phone ? [{ contactPhone: user.phone }] : []),
-        ],
-      },
+      where: { userId: user.id },
       include: {
         merchant: { include: { outlet: true } },
         items: true,
@@ -174,6 +164,7 @@ export async function POST(req: Request) {
 
     const takeawayFeeCents = data.type === "TAKEAWAY" ? merchant.takeawayFeeCents : 0;
     const totalCents = subtotalCents + takeawayFeeCents;
+    const guestAccessToken = user ? null : randomBytes(24).toString("hex");
 
     const order = await prisma.order.create({
       data: {
@@ -183,6 +174,7 @@ export async function POST(req: Request) {
         pickupTime: data.type === "TAKEAWAY" && data.pickupTime ? new Date(data.pickupTime) : null,
         contactEmail,
         contactPhone,
+        guestAccessToken,
         currency: APP_CURRENCY,
         subtotalCents,
         takeawayFeeCents,
