@@ -89,11 +89,13 @@ model Outlet {
   latitude  Float?
   longitude Float?
   imageUrl  String?
+  sortOrder Int        @default(0)
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
 
   merchants Merchant[]
 
+  @@index([sortOrder])
   @@map("outlets")
 }
 

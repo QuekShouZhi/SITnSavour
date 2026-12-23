@@ -24,7 +24,7 @@ export async function GET(req: Request) {
           orderBy: { name: "asc" },
         },
       },
-      orderBy: { name: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     });
 
     const enriched = outlets.map((outlet) => {
