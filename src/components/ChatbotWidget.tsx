@@ -2,9 +2,19 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { MessageCircle, X, Send, Sparkles, ShoppingBag, ArrowRight } from "lucide-react";
+import {
+  MessageCircle,
+  X,
+  Send,
+  Sparkles,
+  ShoppingBag,
+  ArrowRight,
+  RotateCcw,
+  HelpCircle,
+} from "lucide-react";
 import { useApp } from "./providers/AppProviders";
 import { formatCents } from "@/lib/format";
+import { FALLBACK_FAQS, type FaqItem } from "@/lib/chat-utils";
 
 interface SuggestedItem {
   menuItemId: string;
@@ -25,6 +35,13 @@ interface ChatMsg {
   orderLink?: string;
   hasCartUpdate?: boolean;
 }
+
+const WELCOME_MARKDOWN = `Hi! I'm **SavourBot** 👋
+
+I can help you:
+- **Find food** by cuisine, price, *Halal* or *Vegetarian*
+- **Build your order** and add it to your cart
+- **Check an order** using your order number`;
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|_[^_]+_|`[^`]+`)/g;
@@ -49,7 +66,10 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     }
     if (part.startsWith("`") && part.endsWith("`")) {
       return (
-        <code key={idx} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800">
+        <code
+          key={idx}
+          className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800"
+        >
           {part.slice(1, -1)}
         </code>
       );
@@ -100,54 +120,84 @@ function ChatMarkdown({ content }: { content: string }) {
   return <div className="space-y-0.5">{blocks}</div>;
 }
 
-const QUICK_PROMPTS = [
-  "What locations are open?",
-  "Halal food under $7",
-  "Order 2 Iced Milo less ice for takeaway",
-  "Check status of SIT-1004",
-];
-
 export function ChatbotWidget() {
   const { addItemsBatch, addToCart } = useApp();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [messages, setMessages] = useState<ChatMsg[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "Hi! I'm SavourBot. Ask me about menus, prices, Halal/Vegetarian options, order status, or tell me what to add to your cart!",
-    },
-  ]);
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [faqs, setFaqs] = useState<FaqItem[]>(FALLBACK_FAQS);
+  const [showFaqPicker, setShowFaqPicker] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Load FAQs from DB once widget opens
+  useEffect(() => {
+    if (!open) return;
+    fetch("/api/chat/faqs")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.faqs?.length) setFaqs(d.faqs);
+      })
+      .catch(() => {});
+    inputRef.current?.focus();
+  }, [open]);
+
+  // Escape key closes dialog
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, open]);
+  }, [messages, open, loading, showFaqPicker]);
 
-  async function sendMessage(text: string) {
-    const trimmed = text.trim();
+  function startNewChat() {
+    setMessages([]);
+    setSessionId(undefined);
+    setShowFaqPicker(false);
+    setInput("");
+  }
+
+  async function sendMessage(text: string, faqId?: string) {
+    const trimmed = text.trim().slice(0, 500);
     if (!trimmed || loading) return;
 
     const userMsg: ChatMsg = { id: `${Date.now()}-u`, role: "user", content: trimmed };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
+    setShowFaqPicker(false);
     setInput("");
     setLoading(true);
 
     try {
+      // Only send real conversation turns (never welcome or FAQ bubbles)
+      const payloadMessages = nextHistory.slice(-12).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+          sessionId,
+          faqId,
+          messages: payloadMessages,
         }),
       });
       const data = await res.json();
+
+      if (data.sessionId) setSessionId(data.sessionId);
 
       if (data.cartAction?.type === "ADD_ITEMS") {
         addItemsBatch(
@@ -167,7 +217,7 @@ export function ChatbotWidget() {
         {
           id: `${Date.now()}-a`,
           role: "assistant",
-          content: data.reply || "Sorry, I couldn't process that right now.",
+          content: data.reply || data.error || "Sorry, I couldn't process that right now.",
           suggestedItems: data.suggestedItems,
           orderLink: data.orderLink,
           hasCartUpdate: Boolean(data.cartAction),
@@ -187,6 +237,8 @@ export function ChatbotWidget() {
     }
   }
 
+  const chatStarted = messages.length > 0;
+
   return (
     <>
       {!open && (
@@ -202,7 +254,12 @@ export function ChatbotWidget() {
       )}
 
       {open && (
-        <div className="fixed right-4 bottom-4 z-50 flex h-[540px] w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div
+          role="dialog"
+          aria-label="SavourBot AI Assistant"
+          className="fixed inset-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-auto sm:right-4 sm:bottom-4 sm:h-[580px] sm:w-[400px]"
+        >
+          {/* Header */}
           <div className="flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-600">
@@ -213,15 +270,63 @@ export function ChatbotWidget() {
                 <p className="text-[11px] text-slate-300">Order food or query menus</p>
               </div>
             </div>
-            <button
-              onClick={() => setOpen(false)}
-              className="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              {chatStarted && (
+                <button
+                  onClick={startNewChat}
+                  title="New chat"
+                  aria-label="Start new chat"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  New chat
+                </button>
+              )}
+              <button
+                onClick={() => setOpen(false)}
+                aria-label="Close SavourBot"
+                className="rounded-lg p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4">
+          {/* Messages */}
+          <div
+            ref={scrollRef}
+            aria-live="polite"
+            className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4"
+          >
+            {/* 1. Welcome Bubble (never sent to model) */}
+            <div className="flex flex-col items-start">
+              <div className="max-w-[90%] rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-2xs">
+                <ChatMarkdown content={WELCOME_MARKDOWN} />
+              </div>
+            </div>
+
+            {/* 2. Second Assistant Bubble: Popular Questions (shown initially, or on toggle) */}
+            {(!chatStarted || showFaqPicker) && (
+              <div className="flex flex-col items-start">
+                <div className="w-[90%] rounded-2xl border border-slate-200 bg-white p-3.5 text-sm text-slate-800 shadow-2xs">
+                  <p className="font-bold text-slate-950">Popular questions</p>
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    {faqs.slice(0, 6).map((faq) => (
+                      <button
+                        key={faq.id}
+                        type="button"
+                        onClick={() => sendMessage(faq.question, faq.id)}
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                      >
+                        {faq.question}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Conversation History */}
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -304,25 +409,29 @@ export function ChatbotWidget() {
             ))}
 
             {loading && (
-              <div className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-500">
+              <div className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-500">
+                <span className="h-2 w-2 animate-bounce rounded-full bg-red-500 [animation-delay:-0.2s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-red-500 [animation-delay:-0.1s]" />
                 <span className="h-2 w-2 animate-bounce rounded-full bg-red-500" />
-                SavourBot is thinking...
+                <span className="ml-1">SavourBot is typing...</span>
               </div>
             )}
           </div>
 
-          <div className="border-t border-slate-200 bg-white px-3 py-2">
-            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-1">
-              {QUICK_PROMPTS.map((q) => (
+          {/* Input Footer */}
+          <div className="border-t border-slate-200 bg-white px-3 py-2.5">
+            {chatStarted && (
+              <div className="mb-2 flex items-center justify-between">
                 <button
-                  key={q}
-                  onClick={() => sendMessage(q)}
-                  className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                  type="button"
+                  onClick={() => setShowFaqPicker((s) => !s)}
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
                 >
-                  {q}
+                  <HelpCircle className="h-3 w-3" />
+                  {showFaqPicker ? "Hide popular questions" : "Popular questions"}
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
 
             <form
               onSubmit={(e) => {
@@ -332,19 +441,27 @@ export function ChatbotWidget() {
               className="flex items-center gap-2"
             >
               <input
+                ref={inputRef}
                 value={input}
+                maxLength={500}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask or order (e.g. Order 2 Kopi C)..."
+                placeholder="Ask about menus or order food..."
+                aria-label="Message SavourBot"
                 className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
+                aria-label="Send message"
                 className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
               </button>
             </form>
+
+            <p className="mt-1.5 text-center text-[10px] text-slate-400">
+              Chats are saved with personal details masked to improve the service.
+            </p>
           </div>
         </div>
       )}

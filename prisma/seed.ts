@@ -89,21 +89,40 @@ async function seedCatalogue() {
   return { outletsCreated, merchantsCreated, itemsCreated };
 }
 
-async function main() {
-  console.log("Running catalogue seed (create-if-missing only; existing rows are never overwritten)...");
-  const { outletsCreated, merchantsCreated, itemsCreated } = await seedCatalogue();
+const STARTER_FAQS = [
+  { question: "What locations are open now?", category: "Locations", sortOrder: 1 },
+  { question: "Show me Halal food under $7", category: "Dietary", sortOrder: 2 },
+  { question: "What can I eat at SIT Punggol?", category: "Locations", sortOrder: 3 },
+  { question: "Any vegetarian options?", category: "Dietary", sortOrder: 4 },
+  { question: "What Korean or Japanese food is there?", category: "Cuisine", sortOrder: 5 },
+  { question: "How do I pay with NETS QR?", category: "Payments", sortOrder: 6 },
+];
 
-  const [outlets, merchants, menuItems] = await Promise.all([
+async function seedFaqs() {
+  const result = await prisma.chatFaq.createMany({
+    data: STARTER_FAQS,
+    skipDuplicates: true,
+  });
+  return result.count;
+}
+
+async function main() {
+  console.log("Running catalogue & FAQ seed (create-if-missing only; existing rows are never overwritten)...");
+  const { outletsCreated, merchantsCreated, itemsCreated } = await seedCatalogue();
+  const faqsCreated = await seedFaqs();
+
+  const [outlets, merchants, menuItems, faqs] = await Promise.all([
     prisma.outlet.count(),
     prisma.merchant.count(),
     prisma.menuItem.count(),
+    prisma.chatFaq.count(),
   ]);
 
   console.log(
-    `Created: ${outletsCreated} outlets, ${merchantsCreated} merchants, ${itemsCreated} menu items.`
+    `Created: ${outletsCreated} outlets, ${merchantsCreated} merchants, ${itemsCreated} menu items, ${faqsCreated} FAQs.`
   );
   console.log(
-    `Totals in DB: ${outlets} outlets, ${merchants} merchants, ${menuItems} menu items.`
+    `Totals in DB: ${outlets} outlets, ${merchants} merchants, ${menuItems} menu items, ${faqs} FAQs.`
   );
 }
 
