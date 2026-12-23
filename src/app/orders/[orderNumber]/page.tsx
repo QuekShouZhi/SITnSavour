@@ -212,11 +212,7 @@ export default function OrderDetailPage() {
         </div>
 
         <p className="mt-5 text-[11px] text-slate-400 print:hidden">
-          Status updates automatically every 5 seconds. You can also advance this order in the{" "}
-          <Link href="/merchant" className="font-semibold text-red-600 hover:underline">
-            Kitchen Display
-          </Link>
-          .
+          Status updates automatically every 5 seconds.
         </p>
       </div>
 

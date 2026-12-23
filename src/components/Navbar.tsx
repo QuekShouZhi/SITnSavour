@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShoppingBag, UtensilsCrossed, Receipt, BarChart3, ChefHat, User, LogOut } from "lucide-react";
+import { ShoppingBag, UtensilsCrossed, Receipt, User, LogOut } from "lucide-react";
 import { useApp } from "./providers/AppProviders";
 import { formatCents } from "@/lib/format";
 
@@ -12,9 +12,8 @@ export function Navbar() {
 
   const navLinks = [
     { href: "/", label: "Locations", icon: UtensilsCrossed },
-    { href: "/orders", label: "Past Orders", icon: Receipt },
-    { href: "/trends", label: "Trends", icon: BarChart3 },
-    { href: "/merchant", label: "Kitchen", icon: ChefHat },
+    { href: "/orders", label: "My Orders", icon: Receipt },
+    ...(user ? [{ href: "/account", label: "Account", icon: User }] : []),
   ];
 
   return (
@@ -59,10 +58,13 @@ export function Navbar() {
         <div className="flex items-center gap-2.5">
           {user ? (
             <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 sm:inline-flex">
+              <Link
+                href="/account"
+                className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-200 sm:inline-flex"
+              >
                 <User className="h-3.5 w-3.5 text-slate-500" />
                 {user.firstName}
-              </span>
+              </Link>
               <button
                 onClick={logout}
                 title="Sign out"

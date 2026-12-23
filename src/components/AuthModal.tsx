@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { X, Sparkles } from "lucide-react";
 import { useApp } from "./providers/AppProviders";
 
 export function AuthModal() {
+  const router = useRouter();
   const { authModalOpen, setAuthModalOpen, refreshUser, showToast } = useApp();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [firstName, setFirstName] = useState("");
@@ -43,6 +45,15 @@ export function AuthModal() {
       await refreshUser();
       setAuthModalOpen(false);
       showToast(mode === "login" ? "Welcome back!" : "Account created!");
+
+      const role = data.user?.role;
+      if (role === "ADMIN") {
+        router.push("/admin");
+      } else if (role === "KITCHEN") {
+        router.push("/kitchen");
+      } else if (data.user?.mustChangePassword) {
+        router.push("/account");
+      }
     } catch {
       setError("Network error. Please try again.");
     } finally {
