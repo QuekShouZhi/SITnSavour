@@ -1,17 +1,11 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { z } from "zod";
-import type { OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canAccessOrder, getCurrentUser, requireMerchantAccess } from "@/lib/auth";
 import { getStripe } from "@/lib/stripe";
 import { markOrderPaid } from "@/lib/payments";
-
-const ALLOWED_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus>> = {
-  PAID: "PREPARING",
-  PREPARING: "READY",
-  READY: "COMPLETED",
-};
+import { isValidKitchenTransition } from "@/lib/order-rules";
 
 const updateStatusSchema = z.object({
   status: z.enum(["PREPARING", "READY", "COMPLETED"]),
@@ -151,8 +145,7 @@ export async function PATCH(
     const auth = await requireMerchantAccess(existing.merchantId);
     if (auth.error) return auth.error;
 
-    const expectedNext = ALLOWED_TRANSITIONS[existing.status];
-    if (expectedNext !== parsed.data.status) {
+    if (!isValidKitchenTransition(existing.status, parsed.data.status)) {
       return NextResponse.json(
         {
           error: `Invalid transition from ${existing.status} to ${parsed.data.status}.`,
