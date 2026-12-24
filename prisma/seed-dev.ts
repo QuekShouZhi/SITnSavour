@@ -1,5 +1,6 @@
 import { PrismaClient, OrderType, OrderStatus, PaymentMethod, PaymentStatus } from "@prisma/client";
 import { randomBytes, scryptSync } from "crypto";
+import { menuItemUuid, merchantUuid } from "./uuid-helper";
 
 /**
  * Development-only seed (db:seed:dev).
@@ -22,10 +23,6 @@ function hashPassword(password: string): string {
   const derived = scryptSync(password, salt, 64).toString("hex");
   return `${salt}:${derived}`;
 }
-
-const slug = (s: string) =>
-  s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const itemId = (merchantId: string, name: string) => `${merchantId}--${slug(name)}`;
 
 interface DemoOrder {
   orderNumber: string;
@@ -94,11 +91,11 @@ async function main() {
     if (exists) continue;
 
     const merchant = await prisma.merchant.findUniqueOrThrow({
-      where: { id: o.merchantId },
+      where: { id: merchantUuid(o.merchantId) },
       include: { menuItems: true },
     });
     const lines = o.items.map(({ name, qty, remarks }) => {
-      const menuItem = merchant.menuItems.find((m) => m.id === itemId(o.merchantId, name));
+      const menuItem = merchant.menuItems.find((m) => m.id === menuItemUuid(o.merchantId, name));
       if (!menuItem) throw new Error(`Demo order ${o.orderNumber}: "${name}" is not on the menu`);
       return {
         menuItemId: menuItem.id,

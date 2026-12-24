@@ -1,18 +1,15 @@
 import { PrismaClient } from "@prisma/client";
 import { catalogue } from "./data/catalogue";
 import { IMG, STALL_COVERS } from "./data/images";
+import { menuItemUuid, merchantUuid, outletUuid } from "./uuid-helper";
 
 /**
- * Production-safe catalogue seed (db:seed).
- * Creates missing outlets, merchants and menu items ONLY — NEVER overwrites existing rows,
- * so edits made by kitchens or admins (prices, descriptions, sold-out flags, hours) are preserved.
+ * Production-safe catalogue & FAQ seed (db:seed).
+ * Uses deterministic UUID v5 IDs so re-runs are idempotent.
+ * Creates missing rows ONLY — NEVER overwrites existing rows.
  */
 const prisma = new PrismaClient();
 const TIMEZONE = "Asia/Singapore";
-
-const slug = (s: string) =>
-  s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const itemId = (merchantId: string, name: string) => `${merchantId}--${slug(name)}`;
 
 async function seedCatalogue() {
   let outletsCreated = 0;
@@ -20,15 +17,16 @@ async function seedCatalogue() {
   let itemsCreated = 0;
 
   for (const [outletIdx, o] of catalogue.entries()) {
+    const oId = outletUuid(o.id);
     const existingOutlet = await prisma.outlet.findUnique({
-      where: { id: o.id },
+      where: { id: oId },
       select: { id: true },
     });
 
     if (!existingOutlet) {
       await prisma.outlet.create({
         data: {
-          id: o.id,
+          id: oId,
           name: o.name,
           type: o.type,
           address: o.address,
@@ -43,16 +41,17 @@ async function seedCatalogue() {
     }
 
     for (const [merchantIdx, m] of o.merchants.entries()) {
+      const mId = merchantUuid(m.id);
       const existingMerchant = await prisma.merchant.findUnique({
-        where: { id: m.id },
+        where: { id: mId },
         select: { id: true },
       });
 
       if (!existingMerchant) {
         await prisma.merchant.create({
           data: {
-            id: m.id,
-            outletId: o.id,
+            id: mId,
+            outletId: oId,
             name: m.name,
             description: m.description,
             cuisine: m.cuisine,
@@ -66,8 +65,8 @@ async function seedCatalogue() {
       }
 
       const itemRows = m.items.map((i, position) => ({
-        id: itemId(m.id, i.name),
-        merchantId: m.id,
+        id: menuItemUuid(m.id, i.name),
+        merchantId: mId,
         name: i.name,
         description: i.description,
         priceCents: i.priceCents,
@@ -77,7 +76,6 @@ async function seedCatalogue() {
         sortOrder: position + 1,
       }));
 
-      // createMany with skipDuplicates inserts missing items without touching existing ones
       const result = await prisma.menuItem.createMany({
         data: itemRows,
         skipDuplicates: true,
@@ -107,7 +105,9 @@ async function seedFaqs() {
 }
 
 async function main() {
-  console.log("Running catalogue & FAQ seed (create-if-missing only; existing rows are never overwritten)...");
+  console.log(
+    "Running catalogue & FAQ seed (create-if-missing only; existing rows are never overwritten)..."
+  );
   const { outletsCreated, merchantsCreated, itemsCreated } = await seedCatalogue();
   const faqsCreated = await seedFaqs();
 
