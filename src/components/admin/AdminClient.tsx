@@ -150,6 +150,11 @@ export function AdminClient({
   const [emCloses, setEmCloses] = useState("20:00");
   const [emTakeawayFee, setEmTakeawayFee] = useState("0.30");
 
+  // Edit Merchant Staff stall assignments modal
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editingStaffMerchants, setEditingStaffMerchants] = useState<string[]>([]);
+  const [staffStallSearch, setStaffStallSearch] = useState("");
+
   // Create Merchant / Kitchen Staff form
   const [staffFirst, setStaffFirst] = useState("");
   const [staffLast, setStaffLast] = useState("");
@@ -398,6 +403,33 @@ export function AdminClient({
       loadAll();
     } else {
       showToast(data.error || "Failed to create merchant account");
+    }
+  }
+
+  function startEditStaffStalls(member: StaffMember) {
+    setEditingStaff(member);
+    setEditingStaffMerchants(member.merchantStaff.map((ms) => ms.merchantId));
+    setStaffStallSearch("");
+  }
+
+  async function saveEditStaffStalls(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStaff) return;
+    const res = await fetch("/api/admin/staff", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: editingStaff.id,
+        merchantIds: editingStaffMerchants,
+      }),
+    });
+    if (res.ok) {
+      setEditingStaff(null);
+      showToast(`Updated stalls for ${editingStaff.email}`);
+      loadAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to update stall assignments");
     }
   }
 
@@ -859,24 +891,34 @@ export function AdminClient({
                           : s.merchantStaff.map((ms) => ms.merchant.name).join(", ") || "None"}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => toggleStaffActive(s)}
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
-                            s.isActive
-                              ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                              : "bg-red-50 text-red-700 hover:bg-red-100"
-                          }`}
-                        >
-                          {s.isActive ? (
-                            <>
-                              <ToggleRight className="h-4 w-4" /> Active
-                            </>
-                          ) : (
-                            <>
-                              <ToggleLeft className="h-4 w-4" /> Deactivated
-                            </>
+                        <div className="inline-flex items-center gap-2">
+                          {s.role === "KITCHEN" && (
+                            <button
+                              onClick={() => startEditStaffStalls(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3 w-3" /> Assign Stalls
+                            </button>
                           )}
-                        </button>
+                          <button
+                            onClick={() => toggleStaffActive(s)}
+                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                              s.isActive
+                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "bg-red-50 text-red-700 hover:bg-red-100"
+                            }`}
+                          >
+                            {s.isActive ? (
+                              <>
+                                <ToggleRight className="h-4 w-4" /> Active
+                              </>
+                            ) : (
+                              <>
+                                <ToggleLeft className="h-4 w-4" /> Deactivated
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1113,6 +1155,92 @@ export function AdminClient({
               >
                 <Save className="h-3.5 w-3.5" /> Save Changes
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Assign Stalls to Merchant Modal */}
+      {editingStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={saveEditStaffStalls}
+            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Assign Restaurants / Stalls</h3>
+                <p className="text-xs text-slate-500">
+                  {editingStaff.firstName} {editingStaff.lastName} ({editingStaff.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <input
+              value={staffStallSearch}
+              onChange={(e) => setStaffStallSearch(e.target.value)}
+              placeholder="Search stall or outlet..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+
+            <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
+              {allMerchants
+                .filter((m) => {
+                  if (!staffStallSearch.trim()) return true;
+                  const q = staffStallSearch.toLowerCase();
+                  return (
+                    m.name.toLowerCase().includes(q) || m.outletName.toLowerCase().includes(q)
+                  );
+                })
+                .map((m) => {
+                  const checked = editingStaffMerchants.includes(m.id);
+                  return (
+                    <label
+                      key={m.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setEditingStaffMerchants((prev) =>
+                            checked ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                          )
+                        }
+                      />
+                      <span className="truncate font-medium text-slate-900">{m.name}</span>
+                      <span className="truncate text-slate-400">({m.outletName})</span>
+                    </label>
+                  );
+                })}
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-xs font-medium text-slate-500">
+                {editingStaffMerchants.length} stall(s) selected
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStaff(null)}
+                  className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Assignments
+                </button>
+              </div>
             </div>
           </form>
         </div>
