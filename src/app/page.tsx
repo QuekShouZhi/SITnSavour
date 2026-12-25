@@ -231,47 +231,78 @@ export default function HomePage() {
                   <Link
                     key={merchant.id}
                     href={`/merchants/${merchant.id}`}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition-all hover:-translate-y-0.5 hover:border-red-300 hover:shadow-md"
+                    className={`group flex flex-col overflow-hidden rounded-2xl border transition-all ${
+                      merchant.isOpen
+                        ? "border-slate-200 bg-white hover:-translate-y-0.5 hover:border-red-300 hover:shadow-md"
+                        : "border-slate-200/80 bg-slate-50 opacity-65 hover:opacity-85"
+                    }`}
                   >
                     <div className="relative h-40 w-full overflow-hidden bg-slate-100">
                       {merchant.imageUrl ? (
                         <img
                           src={merchant.imageUrl}
                           alt={merchant.name}
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          className={`h-full w-full object-cover transition-transform duration-300 ${
+                            merchant.isOpen
+                              ? "group-hover:scale-105"
+                              : "grayscale contrast-90"
+                          }`}
                         />
                       ) : (
                         <div className="flex h-full items-center justify-center text-slate-300">
                           <Utensils className="h-10 w-10" />
                         </div>
                       )}
+                      {!merchant.isOpen && (
+                        <div className="absolute inset-0 bg-slate-900/25" />
+                      )}
                       <div className="absolute top-3 left-3 flex items-center gap-1.5">
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-xs ${
                             merchant.isOpen
                               ? "bg-emerald-600 text-white"
-                              : "bg-slate-800/90 text-slate-200"
+                              : "bg-slate-900/90 text-slate-100"
                           }`}
                         >
-                          {merchant.isOpen ? "Open Now" : `Opens ${merchant.opensAt}`}
+                          {merchant.isOpen ? "Open Now" : `Closed · Opens ${merchant.opensAt}`}
                         </span>
                       </div>
-                      <div className="absolute right-3 bottom-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-red-600" />~{merchant.estimatedWaitMinutes} min
-                        </span>
-                      </div>
+                      {merchant.isOpen && (
+                        <div className="absolute right-3 bottom-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-800 shadow-xs">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3 text-red-600" />~{merchant.estimatedWaitMinutes} min
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-1 flex-col p-4">
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-bold text-slate-900 group-hover:text-red-600">
+                        <h3
+                          className={`font-bold ${
+                            merchant.isOpen
+                              ? "text-slate-900 group-hover:text-red-600"
+                              : "text-slate-600"
+                          }`}
+                        >
                           {merchant.name}
                         </h3>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-red-600" />
+                        <ChevronRight
+                          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                            merchant.isOpen
+                              ? "group-hover:translate-x-0.5 group-hover:text-red-600"
+                              : ""
+                          }`}
+                        />
                       </div>
                       {merchant.cuisine && (
-                        <p className="text-xs font-medium text-red-600">{merchant.cuisine}</p>
+                        <p
+                          className={`text-xs font-medium ${
+                            merchant.isOpen ? "text-red-600" : "text-slate-500"
+                          }`}
+                        >
+                          {merchant.cuisine}
+                        </p>
                       )}
                       {merchant.description && (
                         <p className="mt-1.5 line-clamp-2 text-xs text-slate-500">
@@ -282,8 +313,10 @@ export default function HomePage() {
                         <span>
                           {merchant.opensAt} – {merchant.closesAt}
                         </span>
-                        <span className="font-medium text-slate-700">
-                          {merchant.availableItemCount} menu items
+                        <span className="font-medium text-slate-600">
+                          {merchant.isOpen
+                            ? `${merchant.availableItemCount} menu items`
+                            : "Outside operating hours"}
                         </span>
                       </div>
                     </div>

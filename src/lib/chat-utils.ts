@@ -20,7 +20,7 @@ export const FALLBACK_FAQS: FaqItem[] = [
 export function maskPersonalDetails(text: string): string {
   return text
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-    .replace(/\bSIT-\d{4}[A-Z]?\b/gi, "[order]")
+    .replace(/\bSIT-(?:\d{8}-\d{3,}|\d{4}[A-Z]?)\b/gi, "[order]")
     .replace(/(?:\+65[\s-]?)?\b[689]\d{3}[\s-]?\d{4}\b/g, "[phone]")
     .replace(/\b\d{8,15}\b/g, "[phone]");
 }
@@ -35,7 +35,7 @@ export function normalizeQuestion(text: string): string {
 
 export function detectIntent(text: string): string {
   const lower = text.toLowerCase();
-  if (/\bsit-\d{4}[a-z]?\b/i.test(text) || lower.includes("status") || lower.includes("track")) {
+  if (/\bsit-(?:\d{8}-\d{3,}|\d{4}[a-z]?)\b/i.test(text) || lower.includes("status") || lower.includes("track")) {
     return "order_status";
   }
   if (lower.includes("nets") || lower.includes("stripe") || lower.includes("pay")) {

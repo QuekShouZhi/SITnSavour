@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import {
   ChefHat,
   Volume2,
@@ -15,7 +14,10 @@ import {
   ToggleRight,
   Save,
   Lock,
-  Shield,
+  Plus,
+  Trash2,
+  Pencil,
+  X,
 } from "lucide-react";
 import {
   BarChart,
@@ -33,7 +35,7 @@ interface StaffUser {
   firstName: string;
   lastName: string;
   email: string;
-  role: "KITCHEN" | "ADMIN";
+  role: "KITCHEN";
   mustChangePassword: boolean;
   merchantIds: string[];
 }
@@ -62,6 +64,8 @@ interface KdsMenuItem {
   description: string | null;
   category: string;
   priceCents: number;
+  dietaryTags: string[];
+  imageUrl: string | null;
   isAvailable: boolean;
   merchantId: string;
   merchant: { name: string };
@@ -79,7 +83,9 @@ interface TrendsData {
 
 function playNewOrderChime() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -125,10 +131,23 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
 
-  // Menu inline edits
+  // Menu Create form
+  const [newName, setNewName] = useState("");
+  const [newCategory, setNewCategory] = useState("Popular");
+  const [newPrice, setNewPrice] = useState("5.50");
+  const [newTags, setNewTags] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newImageUrl, setNewImageUrl] = useState("");
+  const [creatingItem, setCreatingItem] = useState(false);
+
+  // Menu Edit state
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editCategory, setEditCategory] = useState("");
   const [editPrice, setEditPrice] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [editImageUrl, setEditImageUrl] = useState("");
 
   const knownPaidIdsRef = useRef<Set<string> | null>(null);
 
@@ -153,7 +172,7 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
           return;
         }
         if (!res.ok) {
-          setError("Unable to load kitchen data.");
+          setError("Unable to load merchant portal data.");
           return;
         }
         const data = await res.json();
@@ -165,7 +184,6 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
           setSelectedMerchantId(loadedMerchants[0].id);
         }
 
-        // Sound alert when a brand-new PAID ticket arrives
         const currentPaidIds = new Set(
           loadedOrders.filter((o) => o.status === "PAID").map((o) => o.id)
         );
@@ -180,7 +198,7 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
         setOrders(loadedOrders);
         setMenuItems(data.menuItems || []);
       } catch {
-        setError("Network error while refreshing kitchen display.");
+        setError("Network error while refreshing merchant display.");
       } finally {
         if (!silent) setLoading(false);
       }
@@ -247,6 +265,48 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
     }
   }
 
+  async function handleCreateMenuItem(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedMerchantId) return;
+    const priceCents = Math.round(parseFloat(newPrice) * 100);
+    if (!Number.isFinite(priceCents) || priceCents < 10) {
+      showToast("Enter a valid price in SGD (at least $0.10)");
+      return;
+    }
+    setCreatingItem(true);
+    try {
+      const res = await fetch("/api/kitchen/menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantId: selectedMerchantId,
+          name: newName.trim(),
+          category: newCategory.trim() || "Popular",
+          priceCents,
+          description: newDesc.trim() || null,
+          dietaryTags: newTags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
+          imageUrl: newImageUrl.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNewName("");
+        setNewDesc("");
+        setNewTags("");
+        setNewImageUrl("");
+        showToast("Menu item created");
+        loadKds(true);
+      } else {
+        showToast(data.error || "Failed to create item");
+      }
+    } finally {
+      setCreatingItem(false);
+    }
+  }
+
   async function toggleSoldOut(item: KdsMenuItem) {
     const res = await fetch("/api/kitchen/menu", {
       method: "PATCH",
@@ -259,10 +319,24 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
     }
   }
 
+  function startEditItem(item: KdsMenuItem) {
+    setEditingItemId(item.id);
+    setEditName(item.name);
+    setEditCategory(item.category);
+    setEditPrice((item.priceCents / 100).toFixed(2));
+    setEditDesc(item.description || "");
+    setEditTags((item.dietaryTags || []).join(", "));
+    setEditImageUrl(item.imageUrl || "");
+  }
+
   async function saveMenuEdit(item: KdsMenuItem) {
     const priceCents = Math.round(parseFloat(editPrice) * 100);
     if (!Number.isFinite(priceCents) || priceCents < 10) {
       showToast("Enter a valid price in SGD");
+      return;
+    }
+    if (!editName.trim()) {
+      showToast("Item name is required");
       return;
     }
     const res = await fetch("/api/kitchen/menu", {
@@ -270,14 +344,42 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         menuItemId: item.id,
+        name: editName.trim(),
+        category: editCategory.trim() || "Popular",
         priceCents,
         description: editDesc.trim() || null,
+        dietaryTags: editTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        imageUrl: editImageUrl.trim() || null,
       }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setEditingItemId(null);
-      showToast(`Updated ${item.name}`);
+      showToast(`Updated ${editName.trim()}`);
       loadKds(true);
+    } else {
+      showToast(data.error || "Failed to update menu item");
+    }
+  }
+
+  async function handleDeleteMenuItem(item: KdsMenuItem) {
+    if (!confirm(`Delete "${item.name}" from your menu? Past orders will remain intact.`)) {
+      return;
+    }
+    const res = await fetch("/api/kitchen/menu", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ menuItemId: item.id }),
+    });
+    if (res.ok) {
+      showToast(`Deleted ${item.name}`);
+      loadKds(true);
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to delete item");
     }
   }
 
@@ -299,7 +401,7 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
           </div>
           <p className="text-xs text-slate-400">
             For security, you must set a personal password (min 8 characters) before accessing the
-            Kitchen Display.
+            Merchant Portal.
           </p>
           <div>
             <label className="block text-xs font-semibold text-slate-300">Temporary Password</label>
@@ -343,7 +445,7 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
 
   return (
     <div className="min-h-screen bg-slate-100">
-      {/* Dedicated Kitchen Header */}
+      {/* Dedicated Merchant / Kitchen Header */}
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900 text-white">
         <div className="mx-auto flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
@@ -352,10 +454,12 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
             </div>
             <div>
               <h1 className="text-base font-extrabold leading-tight">
-                {activeStall ? activeStall.name : "Kitchen Display"}
+                {activeStall ? activeStall.name : "Merchant Portal"}
               </h1>
               <p className="text-[11px] text-slate-400">
-                {activeStall ? activeStall.outlet.name : `Signed in as ${initialUser.firstName}`}
+                {activeStall
+                  ? `${activeStall.outlet.name} · ${initialUser.firstName}`
+                  : `Signed in as ${initialUser.firstName}`}
               </p>
             </div>
           </div>
@@ -381,7 +485,11 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
               title={muted ? "Unmute new order sound" : "Mute new order sound"}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
             >
-              {muted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-slate-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-emerald-400" />
+              )}
               <span className="hidden sm:inline">{muted ? "Muted" : "Sound On"}</span>
             </button>
 
@@ -391,16 +499,6 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
             >
               <RefreshCw className="h-4 w-4" />
             </button>
-
-            {initialUser.role === "ADMIN" && (
-              <Link
-                href="/admin"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
-              >
-                <Shield className="h-3.5 w-3.5" />
-                Admin
-              </Link>
-            )}
 
             <button
               onClick={handleSignOut}
@@ -412,12 +510,15 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
           </div>
         </div>
 
-        {/* Kitchen Tabs */}
+        {/* Merchant Tabs */}
         <div className="flex gap-1 overflow-x-auto border-t border-slate-800 px-4 py-2 sm:px-6">
           {(
             [
-              { key: "board", label: `Live Orders (${newOrders.length + preparingOrders.length + readyOrders.length})` },
-              { key: "menu", label: `Menu (${menuItems.length})` },
+              {
+                key: "board",
+                label: `Live Orders (${newOrders.length + preparingOrders.length + readyOrders.length})`,
+              },
+              { key: "menu", label: `Menu Items (${menuItems.length})` },
               { key: "completed", label: `Completed (${completedOrders.length})` },
               { key: "trends", label: "Stall Trends" },
             ] as const
@@ -426,7 +527,9 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
               key={t.key}
               onClick={() => setTab(t.key)}
               className={`shrink-0 rounded-lg px-4 py-1.5 text-xs font-bold transition-colors ${
-                tab === t.key ? "bg-red-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                tab === t.key
+                  ? "bg-red-600 text-white"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
             >
               {t.label}
@@ -447,7 +550,7 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
             <ChefHat className="mx-auto h-10 w-10 text-slate-300" />
             <h2 className="mt-3 text-lg font-bold text-slate-900">No stalls assigned</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Ask an administrator to assign your kitchen account to one or more stalls.
+              Ask an administrator to assign your merchant account to one or more stalls.
             </p>
           </div>
         ) : loading ? (
@@ -490,7 +593,9 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
               >
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="text-base font-extrabold text-slate-900">{col.title}</h2>
-                  <span className={`rounded-full px-3 py-0.5 text-xs font-bold text-white ${col.badge}`}>
+                  <span
+                    className={`rounded-full px-3 py-0.5 text-xs font-bold text-white ${col.badge}`}
+                  >
                     {col.items.length}
                   </span>
                 </div>
@@ -576,106 +681,237 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
             ))}
           </div>
         ) : tab === "menu" ? (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Item & Description</th>
-                    <th className="px-4 py-3 font-semibold">Category</th>
-                    <th className="px-4 py-3 font-semibold">Price (SGD)</th>
-                    <th className="px-4 py-3 text-right font-semibold">Status & Edit</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {menuItems.map((item) => {
-                    const isEditing = editingItemId === item.id;
-                    return (
-                      <tr key={item.id}>
-                        <td className="px-4 py-3">
-                          <p className="font-bold text-slate-900">{item.name}</p>
-                          {isEditing ? (
-                            <input
-                              value={editDesc}
-                              onChange={(e) => setEditDesc(e.target.value)}
-                              placeholder="Description..."
-                              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                            />
-                          ) : (
-                            <p className="text-xs text-slate-500">{item.description || "—"}</p>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs font-medium text-slate-600">
-                          {item.category}
-                        </td>
-                        <td className="px-4 py-3 font-bold text-slate-900">
-                          {isEditing ? (
-                            <input
-                              type="number"
-                              step="0.10"
-                              min="0.10"
-                              value={editPrice}
-                              onChange={(e) => setEditPrice(e.target.value)}
-                              className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-sm"
-                            />
-                          ) : (
-                            formatCents(item.priceCents)
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            {isEditing ? (
-                              <>
-                                <button
-                                  onClick={() => saveMenuEdit(item)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                                >
-                                  <Save className="h-3.5 w-3.5" /> Save
-                                </button>
-                                <button
-                                  onClick={() => setEditingItemId(null)}
-                                  className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-600"
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                onClick={() => {
-                                  setEditingItemId(item.id);
-                                  setEditPrice((item.priceCents / 100).toFixed(2));
-                                  setEditDesc(item.description || "");
-                                }}
-                                className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                              >
-                                Edit
-                              </button>
-                            )}
-                            <button
-                              onClick={() => toggleSoldOut(item)}
-                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
-                                item.isAvailable
-                                  ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                  : "bg-red-50 text-red-700 hover:bg-red-100"
-                              }`}
-                            >
-                              {item.isAvailable ? (
-                                <>
-                                  <ToggleRight className="h-4 w-4" /> Available
-                                </>
-                              ) : (
-                                <>
-                                  <ToggleLeft className="h-4 w-4" /> Sold Out
-                                </>
-                              )}
-                            </button>
-                          </div>
+          <div className="space-y-6">
+            {/* Add Menu Item Form */}
+            <form
+              onSubmit={handleCreateMenuItem}
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            >
+              <h2 className="flex items-center gap-1.5 text-base font-bold text-slate-900">
+                <Plus className="h-4 w-4 text-red-600" /> Add Menu Item
+                {activeStall && (
+                  <span className="text-xs font-medium text-slate-500">for {activeStall.name}</span>
+                )}
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <input
+                  required
+                  placeholder="Item Name (e.g. Chicken Rice)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  placeholder="Category (e.g. Popular, Mains)"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  type="number"
+                  step="0.10"
+                  min="0.10"
+                  placeholder="Price (SGD)"
+                  value={newPrice}
+                  onChange={(e) => setNewPrice(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  placeholder="Dietary Tags (Halal, Spicy)"
+                  value={newTags}
+                  onChange={(e) => setNewTags(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  placeholder="Description (optional)"
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  placeholder="Image URL (optional, https://...)"
+                  value={newImageUrl}
+                  onChange={(e) => setNewImageUrl(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                disabled={creatingItem}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {creatingItem ? "Adding..." : "Add Menu Item"}
+              </button>
+            </form>
+
+            {/* Menu Items Table */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Item & Description</th>
+                      <th className="px-4 py-3 font-semibold">Category & Tags</th>
+                      <th className="px-4 py-3 font-semibold">Price (SGD)</th>
+                      <th className="px-4 py-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {menuItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-10 text-center text-sm text-slate-500">
+                          No menu items yet. Add your first dish above.
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      menuItems.map((item) => {
+                        const isEditing = editingItemId === item.id;
+                        return (
+                          <tr key={item.id}>
+                            <td className="px-4 py-3 align-top">
+                              {isEditing ? (
+                                <div className="space-y-1.5">
+                                  <input
+                                    value={editName}
+                                    onChange={(e) => setEditName(e.target.value)}
+                                    placeholder="Item name"
+                                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold"
+                                  />
+                                  <input
+                                    value={editDesc}
+                                    onChange={(e) => setEditDesc(e.target.value)}
+                                    placeholder="Description..."
+                                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                                  />
+                                  <input
+                                    value={editImageUrl}
+                                    onChange={(e) => setEditImageUrl(e.target.value)}
+                                    placeholder="Image URL (optional)"
+                                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <p className="font-bold text-slate-900">{item.name}</p>
+                                  <p className="text-xs text-slate-500">
+                                    {item.description || "—"}
+                                  </p>
+                                </>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top text-xs text-slate-600">
+                              {isEditing ? (
+                                <div className="space-y-1.5">
+                                  <input
+                                    value={editCategory}
+                                    onChange={(e) => setEditCategory(e.target.value)}
+                                    placeholder="Category"
+                                    className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                                  />
+                                  <input
+                                    value={editTags}
+                                    onChange={(e) => setEditTags(e.target.value)}
+                                    placeholder="Tags (comma-separated)"
+                                    className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <p className="font-medium text-slate-700">{item.category}</p>
+                                  {item.dietaryTags?.length > 0 && (
+                                    <div className="mt-1 flex flex-wrap gap-1">
+                                      {item.dietaryTags.map((tag) => (
+                                        <span
+                                          key={tag}
+                                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600"
+                                        >
+                                          {tag}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top font-bold text-slate-900">
+                              {isEditing ? (
+                                <input
+                                  type="number"
+                                  step="0.10"
+                                  min="0.10"
+                                  value={editPrice}
+                                  onChange={(e) => setEditPrice(e.target.value)}
+                                  className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-sm"
+                                />
+                              ) : (
+                                formatCents(item.priceCents)
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                                {isEditing ? (
+                                  <>
+                                    <button
+                                      onClick={() => saveMenuEdit(item)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                    >
+                                      <Save className="h-3.5 w-3.5" /> Save
+                                    </button>
+                                    <button
+                                      onClick={() => setEditingItemId(null)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-600"
+                                    >
+                                      <X className="h-3.5 w-3.5" /> Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      onClick={() => startEditItem(item)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      <Pencil className="h-3 w-3" /> Edit
+                                    </button>
+                                    <button
+                                      onClick={() => toggleSoldOut(item)}
+                                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                                        item.isAvailable
+                                          ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                          : "bg-red-50 text-red-700 hover:bg-red-100"
+                                      }`}
+                                    >
+                                      {item.isAvailable ? (
+                                        <>
+                                          <ToggleRight className="h-4 w-4" /> Available
+                                        </>
+                                      ) : (
+                                        <>
+                                          <ToggleLeft className="h-4 w-4" /> Sold Out
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteMenuItem(item)}
+                                      title="Delete item"
+                                      className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : tab === "completed" ? (

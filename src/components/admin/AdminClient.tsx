@@ -12,11 +12,14 @@ import {
   Plus,
   Copy,
   Check,
-  ChefHat,
   LogOut,
   UtensilsCrossed,
   ToggleLeft,
   ToggleRight,
+  Pencil,
+  Trash2,
+  Save,
+  X,
 } from "lucide-react";
 import {
   BarChart,
@@ -33,26 +36,18 @@ import {
 import { formatCents } from "@/lib/format";
 import { useApp } from "@/components/providers/AppProviders";
 
-interface AdminMenuItem {
-  id: string;
-  name: string;
-  description: string | null;
-  priceCents: number;
-  category: string;
-  dietaryTags: string[];
-  isAvailable: boolean;
-}
-
 interface AdminMerchant {
   id: string;
   name: string;
   cuisine: string | null;
+  description: string | null;
+  imageUrl: string | null;
   opensAt: string;
   closesAt: string;
   takeawayFeeCents: number;
   isActive: boolean;
   outletId: string;
-  menuItems: AdminMenuItem[];
+  _count: { menuItems: number; orders: number };
 }
 
 interface AdminOutlet {
@@ -114,7 +109,7 @@ export function AdminClient({
   const router = useRouter();
   const { logout, showToast } = useApp();
 
-  const [tab, setTab] = useState<"catalogue" | "menu" | "staff" | "orders" | "trends">("catalogue");
+  const [tab, setTab] = useState<"catalogue" | "staff" | "orders" | "trends">("catalogue");
   const [outlets, setOutlets] = useState<AdminOutlet[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -127,22 +122,40 @@ export function AdminClient({
   const [outletAddress, setOutletAddress] = useState("");
   const [outletSort, setOutletSort] = useState("20");
 
-  // Create Stall form
+  // Edit Outlet state
+  const [editingOutletId, setEditingOutletId] = useState<string | null>(null);
+  const [editOutletName, setEditOutletName] = useState("");
+  const [editOutletType, setEditOutletType] = useState<"FOOD_COURT" | "STANDALONE">("FOOD_COURT");
+  const [editOutletAddress, setEditOutletAddress] = useState("");
+  const [editOutletSort, setEditOutletSort] = useState("50");
+
+  // Create Restaurant / Stall form
   const [stallOutletId, setStallOutletId] = useState("");
   const [stallName, setStallName] = useState("");
   const [stallCuisine, setStallCuisine] = useState("");
+  const [stallDesc, setStallDesc] = useState("");
+  const [stallImageUrl, setStallImageUrl] = useState("");
   const [stallOpens, setStallOpens] = useState("08:00");
   const [stallCloses, setStallCloses] = useState("20:00");
+  const [stallTakeawayFee, setStallTakeawayFee] = useState("0.30");
 
-  // Menu tab
-  const [menuMerchantId, setMenuMerchantId] = useState("");
-  const [newItemName, setNewItemName] = useState("");
-  const [newItemCategory, setNewItemCategory] = useState("Popular");
-  const [newItemPrice, setNewItemPrice] = useState("5.50");
-  const [newItemDesc, setNewItemDesc] = useState("");
-  const [newItemTags, setNewItemTags] = useState("");
+  // Edit Restaurant / Stall modal state
+  const [editingMerchant, setEditingMerchant] = useState<AdminMerchant | null>(null);
+  const [emOutletId, setEmOutletId] = useState("");
+  const [emName, setEmName] = useState("");
+  const [emCuisine, setEmCuisine] = useState("");
+  const [emDesc, setEmDesc] = useState("");
+  const [emImageUrl, setEmImageUrl] = useState("");
+  const [emOpens, setEmOpens] = useState("08:00");
+  const [emCloses, setEmCloses] = useState("20:00");
+  const [emTakeawayFee, setEmTakeawayFee] = useState("0.30");
 
-  // Create Kitchen Staff form
+  // Edit Merchant Staff stall assignments modal
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editingStaffMerchants, setEditingStaffMerchants] = useState<string[]>([]);
+  const [staffStallSearch, setStaffStallSearch] = useState("");
+
+  // Create Merchant / Kitchen Staff form
   const [staffFirst, setStaffFirst] = useState("");
   const [staffLast, setStaffLast] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
@@ -155,7 +168,7 @@ export function AdminClient({
   useEffect(() => {
     if (typeof window !== "undefined") {
       const qsTab = new URLSearchParams(window.location.search).get("tab");
-      if (qsTab === "trends" || qsTab === "orders" || qsTab === "staff" || qsTab === "menu") {
+      if (qsTab === "trends" || qsTab === "orders" || qsTab === "staff") {
         setTab(qsTab);
       }
     }
@@ -174,9 +187,6 @@ export function AdminClient({
         const d = await catRes.json();
         setOutlets(d.outlets || []);
         if (!stallOutletId && d.outlets?.[0]) setStallOutletId(d.outlets[0].id);
-        if (!menuMerchantId && d.outlets?.[0]?.merchants?.[0]) {
-          setMenuMerchantId(d.outlets[0].merchants[0].id);
-        }
       }
       if (staffRes.ok) setStaff((await staffRes.json()).staff || []);
       if (ordRes.ok) setOrders((await ordRes.json()).orders || []);
@@ -184,7 +194,7 @@ export function AdminClient({
     } finally {
       setLoading(false);
     }
-  }, [stallOutletId, menuMerchantId]);
+  }, [stallOutletId]);
 
   useEffect(() => {
     loadAll();
@@ -218,8 +228,56 @@ export function AdminClient({
     }
   }
 
+  function startEditOutlet(o: AdminOutlet) {
+    setEditingOutletId(o.id);
+    setEditOutletName(o.name);
+    setEditOutletType(o.type);
+    setEditOutletAddress(o.address || "");
+    setEditOutletSort(String(o.sortOrder));
+  }
+
+  async function saveEditOutlet(id: string) {
+    const res = await fetch("/api/admin/catalogue", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity: "outlet",
+        id,
+        name: editOutletName.trim(),
+        type: editOutletType,
+        address: editOutletAddress.trim() || null,
+        sortOrder: Number(editOutletSort) || 0,
+      }),
+    });
+    if (res.ok) {
+      setEditingOutletId(null);
+      showToast("Outlet updated");
+      loadAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to update outlet");
+    }
+  }
+
+  async function deleteOutlet(o: AdminOutlet) {
+    if (!confirm(`Delete outlet "${o.name}" and its stalls?`)) return;
+    const res = await fetch("/api/admin/catalogue", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entity: "outlet", id: o.id }),
+    });
+    if (res.ok) {
+      showToast(`Deleted ${o.name}`);
+      loadAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Cannot delete outlet");
+    }
+  }
+
   async function handleCreateStall(e: React.FormEvent) {
     e.preventDefault();
+    const takeawayFeeCents = Math.max(0, Math.round((parseFloat(stallTakeawayFee) || 0) * 100));
     const res = await fetch("/api/admin/catalogue", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -228,18 +286,65 @@ export function AdminClient({
         outletId: stallOutletId,
         name: stallName,
         cuisine: stallCuisine || null,
+        description: stallDesc || null,
+        imageUrl: stallImageUrl.trim() || null,
         opensAt: stallOpens,
         closesAt: stallCloses,
+        takeawayFeeCents,
       }),
     });
     if (res.ok) {
       setStallName("");
       setStallCuisine("");
-      showToast("Stall created");
+      setStallDesc("");
+      setStallImageUrl("");
+      showToast("Restaurant created");
       loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      showToast(d.error || "Failed to create stall");
+      showToast(d.error || "Failed to create restaurant");
+    }
+  }
+
+  function startEditMerchant(m: AdminMerchant) {
+    setEditingMerchant(m);
+    setEmOutletId(m.outletId);
+    setEmName(m.name);
+    setEmCuisine(m.cuisine || "");
+    setEmDesc(m.description || "");
+    setEmImageUrl(m.imageUrl || "");
+    setEmOpens(m.opensAt);
+    setEmCloses(m.closesAt);
+    setEmTakeawayFee((m.takeawayFeeCents / 100).toFixed(2));
+  }
+
+  async function saveEditMerchant(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingMerchant) return;
+    const takeawayFeeCents = Math.max(0, Math.round((parseFloat(emTakeawayFee) || 0) * 100));
+    const res = await fetch("/api/admin/catalogue", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity: "merchant",
+        id: editingMerchant.id,
+        outletId: emOutletId,
+        name: emName.trim(),
+        cuisine: emCuisine.trim() || null,
+        description: emDesc.trim() || null,
+        imageUrl: emImageUrl.trim() || null,
+        opensAt: emOpens,
+        closesAt: emCloses,
+        takeawayFeeCents,
+      }),
+    });
+    if (res.ok) {
+      setEditingMerchant(null);
+      showToast("Restaurant updated");
+      loadAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to update restaurant");
     }
   }
 
@@ -254,39 +359,24 @@ export function AdminClient({
       }),
     });
     if (res.ok) {
-      showToast(`${merchant.name} ${!merchant.isActive ? "activated" : "deactivated"}`);
+      showToast(`${merchant.name} ${!merchant.isActive ? "activated" : "hidden"}`);
       loadAll();
     }
   }
 
-  async function handleCreateMenuItem(e: React.FormEvent) {
-    e.preventDefault();
-    const priceCents = Math.round(parseFloat(newItemPrice) * 100);
+  async function deleteMerchant(merchant: AdminMerchant) {
+    if (!confirm(`Delete restaurant "${merchant.name}"?`)) return;
     const res = await fetch("/api/admin/catalogue", {
-      method: "POST",
+      method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        entity: "menuItem",
-        merchantId: menuMerchantId,
-        name: newItemName,
-        category: newItemCategory,
-        priceCents,
-        description: newItemDesc || null,
-        dietaryTags: newItemTags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-      }),
+      body: JSON.stringify({ entity: "merchant", id: merchant.id }),
     });
     if (res.ok) {
-      setNewItemName("");
-      setNewItemDesc("");
-      setNewItemTags("");
-      showToast("Menu item added");
+      showToast(`Deleted ${merchant.name}`);
       loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      showToast(d.error || "Failed to add item");
+      showToast(d.error || "Cannot delete restaurant");
     }
   }
 
@@ -309,10 +399,37 @@ export function AdminClient({
       setStaffLast("");
       setStaffEmail("");
       setStaffMerchants([]);
-      showToast("Kitchen account created");
+      showToast("Merchant account created");
       loadAll();
     } else {
-      showToast(data.error || "Failed to create kitchen account");
+      showToast(data.error || "Failed to create merchant account");
+    }
+  }
+
+  function startEditStaffStalls(member: StaffMember) {
+    setEditingStaff(member);
+    setEditingStaffMerchants(member.merchantStaff.map((ms) => ms.merchantId));
+    setStaffStallSearch("");
+  }
+
+  async function saveEditStaffStalls(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStaff) return;
+    const res = await fetch("/api/admin/staff", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: editingStaff.id,
+        merchantIds: editingStaffMerchants,
+      }),
+    });
+    if (res.ok) {
+      setEditingStaff(null);
+      showToast(`Updated stalls for ${editingStaff.email}`);
+      loadAll();
+    } else {
+      const d = await res.json().catch(() => ({}));
+      showToast(d.error || "Failed to update stall assignments");
     }
   }
 
@@ -338,8 +455,6 @@ export function AdminClient({
     router.push("/kitchen/login");
   }
 
-  const selectedMerchant = allMerchants.find((m) => m.id === menuMerchantId);
-
   return (
     <div className="min-h-screen bg-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950 text-white">
@@ -364,12 +479,6 @@ export function AdminClient({
               Chat & FAQs
             </Link>
             <Link
-              href="/kitchen"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-            >
-              <ChefHat className="h-3.5 w-3.5" /> Kitchen
-            </Link>
-            <Link
               href="/"
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
             >
@@ -387,9 +496,8 @@ export function AdminClient({
         <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto border-t border-slate-800 px-4 py-2 sm:px-6">
           {(
             [
-              { key: "catalogue", label: "Outlets & Stalls", icon: Store },
-              { key: "menu", label: "Menu Items", icon: UtensilsCrossed },
-              { key: "staff", label: "Kitchen Staff", icon: Users },
+              { key: "catalogue", label: "Outlets & Restaurants", icon: Store },
+              { key: "staff", label: "Merchant Accounts", icon: Users },
               { key: "orders", label: "All Orders", icon: Receipt },
               { key: "trends", label: "Trends", icon: BarChart3 },
             ] as const
@@ -398,7 +506,9 @@ export function AdminClient({
               key={key}
               onClick={() => setTab(key)}
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                tab === key ? "bg-red-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                tab === key
+                  ? "bg-red-600 text-white"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -419,7 +529,7 @@ export function AdminClient({
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"
               >
                 <h2 className="flex items-center gap-1.5 text-base font-bold text-slate-900">
-                  <Plus className="h-4 w-4 text-red-600" /> Add Outlet
+                  <Plus className="h-4 w-4 text-red-600" /> Add Outlet / Location
                 </h2>
                 <input
                   required
@@ -461,7 +571,7 @@ export function AdminClient({
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"
               >
                 <h2 className="flex items-center gap-1.5 text-base font-bold text-slate-900">
-                  <Plus className="h-4 w-4 text-red-600" /> Add Stall / Merchant
+                  <Plus className="h-4 w-4 text-red-600" /> Add Restaurant / Stall
                 </h2>
                 <select
                   required
@@ -478,171 +588,183 @@ export function AdminClient({
                 <div className="grid grid-cols-2 gap-3">
                   <input
                     required
-                    placeholder="Stall Name"
+                    placeholder="Restaurant / Stall Name"
                     value={stallName}
                     onChange={(e) => setStallName(e.target.value)}
                     className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   />
                   <input
-                    placeholder="Cuisine"
+                    placeholder="Cuisine (e.g. Japanese)"
                     value={stallCuisine}
                     onChange={(e) => setStallCuisine(e.target.value)}
                     className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <input
                     value={stallOpens}
                     onChange={(e) => setStallOpens(e.target.value)}
-                    placeholder="08:00"
+                    placeholder="Opens 08:00"
                     className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   />
                   <input
                     value={stallCloses}
                     onChange={(e) => setStallCloses(e.target.value)}
-                    placeholder="20:00"
+                    placeholder="Closes 20:00"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    step="0.10"
+                    min="0"
+                    value={stallTakeawayFee}
+                    onChange={(e) => setStallTakeawayFee(e.target.value)}
+                    placeholder="Takeaway SGD"
                     className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                   />
                 </div>
+                <input
+                  placeholder="Description (optional)"
+                  value={stallDesc}
+                  onChange={(e) => setStallDesc(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <input
+                  placeholder="Banner Image URL (optional, https://...)"
+                  value={stallImageUrl}
+                  onChange={(e) => setStallImageUrl(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
                 <button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800">
-                  Create Stall
+                  Create Restaurant
                 </button>
               </form>
             </div>
 
             <div className="space-y-4">
-              {outlets.map((o) => (
-                <div key={o.id} className="rounded-2xl border border-slate-200 bg-white p-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="font-bold text-slate-900">
-                        #{o.sortOrder} · {o.name}
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        {o.type} · {o.merchants.length} stall(s)
-                      </p>
+              {outlets.map((o) => {
+                const isEditingOutlet = editingOutletId === o.id;
+                return (
+                  <div key={o.id} className="rounded-2xl border border-slate-200 bg-white p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      {isEditingOutlet ? (
+                        <div className="flex flex-1 flex-wrap items-center gap-2">
+                          <input
+                            value={editOutletName}
+                            onChange={(e) => setEditOutletName(e.target.value)}
+                            className="rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold"
+                          />
+                          <select
+                            value={editOutletType}
+                            onChange={(e) =>
+                              setEditOutletType(e.target.value as "FOOD_COURT" | "STANDALONE")
+                            }
+                            className="rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                          >
+                            <option value="FOOD_COURT">Food Court</option>
+                            <option value="STANDALONE">Standalone</option>
+                          </select>
+                          <input
+                            type="number"
+                            value={editOutletSort}
+                            onChange={(e) => setEditOutletSort(e.target.value)}
+                            className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                            placeholder="Sort"
+                          />
+                          <input
+                            value={editOutletAddress}
+                            onChange={(e) => setEditOutletAddress(e.target.value)}
+                            placeholder="Address"
+                            className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                          />
+                          <button
+                            onClick={() => saveEditOutlet(o.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white"
+                          >
+                            <Save className="h-3.5 w-3.5" /> Save
+                          </button>
+                          <button
+                            onClick={() => setEditingOutletId(null)}
+                            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <h3 className="font-bold text-slate-900">
+                              #{o.sortOrder} · {o.name}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              {o.type} · {o.merchants.length} restaurant(s)
+                              {o.address ? ` · ${o.address}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => startEditOutlet(o)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3 w-3" /> Edit Outlet
+                            </button>
+                            <button
+                              onClick={() => deleteOutlet(o)}
+                              title="Delete outlet"
+                              className="rounded-lg border border-red-200 p-1.5 text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {o.merchants.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0 pr-1">
+                            <p className="truncate font-bold text-slate-900">{m.name}</p>
+                            <p className="text-slate-500">
+                              {m.opensAt}–{m.closesAt} · {m._count.menuItems} items ·{" "}
+                              {m._count.orders} orders
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              onClick={() => startEditMerchant(m)}
+                              title="Edit restaurant"
+                              className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              onClick={() => toggleMerchantActive(m)}
+                              className={`rounded-full px-2 py-0.5 font-bold ${
+                                m.isActive
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-slate-200 text-slate-600"
+                              }`}
+                            >
+                              {m.isActive ? "Active" : "Hidden"}
+                            </button>
+                            <button
+                              onClick={() => deleteMerchant(m)}
+                              title="Delete restaurant"
+                              className="rounded-lg border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {o.merchants.map((m) => (
-                      <div
-                        key={m.id}
-                        className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0 pr-2">
-                          <p className="truncate font-bold text-slate-900">{m.name}</p>
-                          <p className="text-slate-500">
-                            {m.opensAt}–{m.closesAt} · {m.menuItems.length} items
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => toggleMerchantActive(m)}
-                          className={`shrink-0 rounded-full px-2.5 py-1 font-bold ${
-                            m.isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"
-                          }`}
-                        >
-                          {m.isActive ? "Active" : "Hidden"}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : tab === "menu" ? (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="text-sm font-bold text-slate-700">Select Stall:</label>
-              <select
-                value={menuMerchantId}
-                onChange={(e) => setMenuMerchantId(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium"
-              >
-                {allMerchants.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.outletName})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <form
-              onSubmit={handleCreateMenuItem}
-              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-5"
-            >
-              <input
-                required
-                placeholder="Item Name"
-                value={newItemName}
-                onChange={(e) => setNewItemName(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                placeholder="Category (e.g. Popular)"
-                value={newItemCategory}
-                onChange={(e) => setNewItemCategory(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                type="number"
-                step="0.10"
-                min="0.10"
-                placeholder="Price (SGD)"
-                value={newItemPrice}
-                onChange={(e) => setNewItemPrice(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-              <input
-                placeholder="Tags (Halal, Spicy)"
-                value={newItemTags}
-                onChange={(e) => setNewItemTags(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-              <button className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700">
-                + Add Item
-              </button>
-              <input
-                placeholder="Description (optional)"
-                value={newItemDesc}
-                onChange={(e) => setNewItemDesc(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm sm:col-span-2 lg:col-span-5"
-              />
-            </form>
-
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Item</th>
-                    <th className="px-4 py-3">Category</th>
-                    <th className="px-4 py-3">Price</th>
-                    <th className="px-4 py-3 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(selectedMerchant?.menuItems || []).map((item) => (
-                    <tr key={item.id}>
-                      <td className="px-4 py-3 font-semibold text-slate-900">{item.name}</td>
-                      <td className="px-4 py-3 text-xs text-slate-600">{item.category}</td>
-                      <td className="px-4 py-3 font-bold">{formatCents(item.priceCents)}</td>
-                      <td className="px-4 py-3 text-right">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                            item.isAvailable
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-red-50 text-red-700"
-                          }`}
-                        >
-                          {item.isAvailable ? "Available" : "Sold Out"}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                );
+              })}
             </div>
           </div>
         ) : tab === "staff" ? (
@@ -679,7 +801,11 @@ export function AdminClient({
               onSubmit={handleCreateKitchenStaff}
               className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"
             >
-              <h2 className="text-base font-bold text-slate-900">Create Kitchen Account</h2>
+              <h2 className="text-base font-bold text-slate-900">Create Merchant Account</h2>
+              <p className="text-xs text-slate-500">
+                Merchant accounts sign in at <code>/kitchen/login</code> to manage their own menu
+                items and update live order statuses.
+              </p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <input
                   required
@@ -698,7 +824,7 @@ export function AdminClient({
                 <input
                   required
                   type="email"
-                  placeholder="kitchen@sitnsavour.sg"
+                  placeholder="merchant@sitnsavour.sg"
                   value={staffEmail}
                   onChange={(e) => setStaffEmail(e.target.value)}
                   className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
@@ -706,7 +832,7 @@ export function AdminClient({
               </div>
 
               <div>
-                <p className="text-xs font-bold text-slate-700">Assign Stalls:</p>
+                <p className="text-xs font-bold text-slate-700">Assign Restaurants / Stalls:</p>
                 <div className="mt-2 grid max-h-48 gap-2 overflow-y-auto rounded-xl border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-3">
                   {allMerchants.map((m) => {
                     const checked = staffMerchants.includes(m.id);
@@ -731,7 +857,7 @@ export function AdminClient({
               </div>
 
               <button className="rounded-xl bg-red-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-red-700">
-                Create Kitchen Account & Generate Temp Password
+                Create Merchant Account & Generate Temp Password
               </button>
             </form>
 
@@ -739,7 +865,7 @@ export function AdminClient({
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Staff</th>
+                    <th className="px-4 py-3">Account</th>
                     <th className="px-4 py-3">Role</th>
                     <th className="px-4 py-3">Assigned Stalls</th>
                     <th className="px-4 py-3 text-right">Status</th>
@@ -761,28 +887,38 @@ export function AdminClient({
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {s.role === "ADMIN"
-                          ? "All Stalls"
+                          ? "Platform Admin"
                           : s.merchantStaff.map((ms) => ms.merchant.name).join(", ") || "None"}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => toggleStaffActive(s)}
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
-                            s.isActive
-                              ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                              : "bg-red-50 text-red-700 hover:bg-red-100"
-                          }`}
-                        >
-                          {s.isActive ? (
-                            <>
-                              <ToggleRight className="h-4 w-4" /> Active
-                            </>
-                          ) : (
-                            <>
-                              <ToggleLeft className="h-4 w-4" /> Deactivated
-                            </>
+                        <div className="inline-flex items-center gap-2">
+                          {s.role === "KITCHEN" && (
+                            <button
+                              onClick={() => startEditStaffStalls(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3 w-3" /> Assign Stalls
+                            </button>
                           )}
-                        </button>
+                          <button
+                            onClick={() => toggleStaffActive(s)}
+                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                              s.isActive
+                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "bg-red-50 text-red-700 hover:bg-red-100"
+                            }`}
+                          >
+                            {s.isActive ? (
+                              <>
+                                <ToggleRight className="h-4 w-4" /> Active
+                              </>
+                            ) : (
+                              <>
+                                <ToggleLeft className="h-4 w-4" /> Deactivated
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -807,7 +943,10 @@ export function AdminClient({
                   {orders.map((o) => (
                     <tr key={o.id}>
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">
-                        <Link href={`/orders/${o.orderNumber}`} className="hover:text-red-600 hover:underline">
+                        <Link
+                          href={`/orders/${o.orderNumber}`}
+                          className="hover:text-red-600 hover:underline"
+                        >
                           #{o.orderNumber}
                         </Link>
                       </td>
@@ -897,6 +1036,215 @@ export function AdminClient({
           </div>
         )}
       </main>
+
+      {/* Edit Restaurant Modal */}
+      {editingMerchant && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={saveEditMerchant}
+            className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Edit Restaurant</h3>
+              <button
+                type="button"
+                onClick={() => setEditingMerchant(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Outlet</label>
+              <select
+                value={emOutletId}
+                onChange={(e) => setEmOutletId(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              >
+                {outlets.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Name</label>
+                <input
+                  required
+                  value={emName}
+                  onChange={(e) => setEmName(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Cuisine</label>
+                <input
+                  value={emCuisine}
+                  onChange={(e) => setEmCuisine(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Opens (HH:mm)</label>
+                <input
+                  required
+                  value={emOpens}
+                  onChange={(e) => setEmOpens(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Closes (HH:mm)</label>
+                <input
+                  required
+                  value={emCloses}
+                  onChange={(e) => setEmCloses(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Takeaway (SGD)</label>
+                <input
+                  type="number"
+                  step="0.10"
+                  min="0"
+                  value={emTakeawayFee}
+                  onChange={(e) => setEmTakeawayFee(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Description</label>
+              <input
+                value={emDesc}
+                onChange={(e) => setEmDesc(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Banner Image URL</label>
+              <input
+                value={emImageUrl}
+                onChange={(e) => setEmImageUrl(e.target.value)}
+                placeholder="https://..."
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingMerchant(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+              >
+                <Save className="h-3.5 w-3.5" /> Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Assign Stalls to Merchant Modal */}
+      {editingStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={saveEditStaffStalls}
+            className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Assign Restaurants / Stalls</h3>
+                <p className="text-xs text-slate-500">
+                  {editingStaff.firstName} {editingStaff.lastName} ({editingStaff.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <input
+              value={staffStallSearch}
+              onChange={(e) => setStaffStallSearch(e.target.value)}
+              placeholder="Search stall or outlet..."
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+
+            <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-3">
+              {allMerchants
+                .filter((m) => {
+                  if (!staffStallSearch.trim()) return true;
+                  const q = staffStallSearch.toLowerCase();
+                  return (
+                    m.name.toLowerCase().includes(q) || m.outletName.toLowerCase().includes(q)
+                  );
+                })
+                .map((m) => {
+                  const checked = editingStaffMerchants.includes(m.id);
+                  return (
+                    <label
+                      key={m.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setEditingStaffMerchants((prev) =>
+                            checked ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                          )
+                        }
+                      />
+                      <span className="truncate font-medium text-slate-900">{m.name}</span>
+                      <span className="truncate text-slate-400">({m.outletName})</span>
+                    </label>
+                  );
+                })}
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-xs font-medium text-slate-500">
+                {editingStaffMerchants.length} stall(s) selected
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStaff(null)}
+                  className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Assignments
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

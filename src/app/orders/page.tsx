@@ -175,7 +175,7 @@ export default function PastOrdersPage() {
           <input
             value={guestOrderNo}
             onChange={(e) => setGuestOrderNo(e.target.value)}
-            placeholder="Order # (required, e.g. SIT-1234A)"
+            placeholder="Order # (required, e.g. SIT-20261225-001)"
             className="rounded-xl border border-slate-200 px-3 py-2 text-sm sm:w-64 focus:border-red-500 focus:outline-none"
           />
           <button

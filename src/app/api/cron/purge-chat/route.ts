@@ -15,22 +15,29 @@ export async function POST(req: Request) {
   }
 
   try {
-    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-    const deletedMessages = await prisma.chatMessage.deleteMany({
-      where: { createdAt: { lt: cutoff } },
-    });
-    const deletedSessions = await prisma.chatSession.deleteMany({
-      where: {
-        startedAt: { lt: cutoff },
-        messages: { none: {} },
-      },
-    });
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+    const [deletedMessages, deletedSessions, deletedAuthSessions] = await Promise.all([
+      prisma.chatMessage.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      }),
+      prisma.chatSession.deleteMany({
+        where: {
+          startedAt: { lt: cutoff },
+          messages: { none: {} },
+        },
+      }),
+      prisma.session.deleteMany({
+        where: { expiresAt: { lt: now } },
+      }),
+    ]);
 
     return NextResponse.json({
       ok: true,
       cutoff: cutoff.toISOString(),
       deletedMessages: deletedMessages.count,
       deletedSessions: deletedSessions.count,
+      deletedAuthSessions: deletedAuthSessions.count,
     });
   } catch (err) {
     console.error("POST /api/cron/purge-chat error:", err instanceof Error ? err.message : err);

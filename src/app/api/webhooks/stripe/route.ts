@@ -84,9 +84,11 @@ export async function POST(req: Request) {
           cardLast4,
         });
       } else {
-        // Record event without marking PAID (e.g. async payment still processing)
-        await prisma.paymentEvent.create({
-          data: {
+        // Record event idempotently without marking PAID (e.g. async payment still processing)
+        await prisma.paymentEvent.upsert({
+          where: { externalEventId: event.id },
+          update: {},
+          create: {
             provider: "STRIPE",
             externalEventId: event.id,
             type: event.type,
@@ -127,8 +129,10 @@ export async function POST(req: Request) {
             data: { status: "CANCELLED" },
           });
         }
-        await tx.paymentEvent.create({
-          data: {
+        await tx.paymentEvent.upsert({
+          where: { externalEventId: event.id },
+          update: {},
+          create: {
             provider: "STRIPE",
             externalEventId: event.id,
             type: event.type,

@@ -73,8 +73,9 @@ export async function markOrderPaid(
   let transitioned = false;
 
   await prisma.$transaction(async (tx) => {
-    await tx.payment.update({
-      where: { id: params.paymentId },
+    // Only stamp paidAt once — never overwrite an already-SUCCEEDED payment
+    await tx.payment.updateMany({
+      where: { id: params.paymentId, status: { not: "SUCCEEDED" } },
       data: {
         status: "SUCCEEDED",
         ...(params.stripePaymentIntentId ? { stripePaymentIntentId: params.stripePaymentIntentId } : {}),
