@@ -1,6 +1,8 @@
-// SITnSavour – Prisma schema (DRAFT v1, awaiting approval)
+// SITnSavour – Prisma schema
 // Money is stored as integer minor units (cents) to avoid floating-point errors
 // and to match Stripe's API, which also uses minor units.
+// The app uses a single currency (SGD) from config; currency is still stored
+// on Order and Payment as a historical record.
 
 generator client {
   provider = "prisma-client-js"
@@ -13,12 +15,6 @@ datasource db {
 }
 
 // ───────────── Enums ─────────────
-
-enum Role {
-  CUSTOMER
-  MERCHANT_OWNER
-  ADMIN
-}
 
 enum OutletType {
   FOOD_COURT // multiple stalls (e.g. Koufu)
@@ -40,51 +36,101 @@ enum OrderStatus {
   PAYMENT_FAILED
 }
 
+enum PaymentStatus {
+  PENDING // Checkout session or NETS QR created
+  SUCCEEDED // confirmed by webhook / NETS callback
+  FAILED
+  CANCELLED // session expired or abandoned
+}
+
+enum PaymentMethod {
+  STRIPE
+  NETS_QR
+}
+
+enum Role {
+  CUSTOMER
+  KITCHEN
+  ADMIN
+}
+
 // ───────────── Models ─────────────
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  phone     String?
-  role      Role     @default(CUSTOMER)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  firstName          String
+  lastName           String
+  email              String   @unique
+  phone              String?
+  passwordHash       String?
+  role               Role     @default(CUSTOMER)
+  isActive           Boolean  @default(true)
+  mustChangePassword Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  orders         Order[]
-  ownedMerchants Merchant[] @relation("MerchantOwner")
+  orders        Order[]
+  sessions      Session[]
+  merchantStaff MerchantStaff[]
+  statusEvents  OrderStatusEvent[]
+  chatSessions  ChatSession[]
+
+  @@map("users")
+}
+
+model MerchantStaff {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, merchantId])
+  @@index([merchantId])
+  @@map("merchant_staff")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
 }
 
 /// A physical location. A food court holds many merchants (stalls);
 /// a standalone outlet holds exactly one.
 model Outlet {
-  id        String     @id @default(cuid())
-  slug      String     @unique
+  id        String     @id @default(uuid())
   name      String
   type      OutletType
   address   String?
-  city      String
-  country   String // ISO 3166-1 alpha-2, e.g. "SG"
   timezone  String // IANA, e.g. "Asia/Singapore" – used for opening hours & pickup times
   latitude  Float?
   longitude Float?
   imageUrl  String?
+  sortOrder Int        @default(0)
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
 
   merchants Merchant[]
 
-  @@index([country, city])
+  @@index([sortOrder])
+  @@map("outlets")
 }
 
 model Merchant {
-  id               String   @id @default(cuid())
-  slug             String   @unique
+  id               String   @id @default(uuid())
   name             String
   description      String?
   cuisine          String?
   imageUrl         String?
-  currency         String   @default("SGD") // ISO 4217, passed to Stripe
   opensAt          String // "HH:mm" in the outlet's timezone
   closesAt         String // "HH:mm" in the outlet's timezone
   takeawayFeeCents Int      @default(0)
@@ -93,23 +139,24 @@ model Merchant {
   updatedAt        DateTime @updatedAt
 
   outletId String
-  outlet   Outlet  @relation(fields: [outletId], references: [id], onDelete: Cascade)
-  ownerId  String?
-  owner    User?   @relation("MerchantOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  outlet   Outlet @relation(fields: [outletId], references: [id], onDelete: Cascade)
 
   menuItems MenuItem[]
   orders    Order[]
+  staff     MerchantStaff[]
 
   @@index([outletId])
+  @@map("merchants")
 }
 
 model MenuItem {
-  id          String   @id @default(cuid())
+  id          String   @id @default(uuid())
   name        String
   description String?
   priceCents  Int
   imageUrl    String?
   category    String // e.g. "Popular", "Hot Beverage", "Mains"
+  dietaryTags String[] @default([]) // e.g. ["Halal", "Vegetarian", "Spicy"]
   isAvailable Boolean  @default(true)
   sortOrder   Int      @default(0)
   createdAt   DateTime @default(now())
@@ -121,30 +168,27 @@ model MenuItem {
   orderItems OrderItem[]
 
   @@index([merchantId, category])
+  @@map("menu_items")
 }
 
 /// One order = one merchant (keeps checkout, payment and reporting simple).
 model Order {
-  id          String      @id @default(cuid())
+  id          String      @id @default(uuid())
   orderNumber String      @unique // short human-friendly code shown to the customer
   type        OrderType
   status      OrderStatus @default(PENDING_PAYMENT)
   pickupTime  DateTime? // required when type = TAKEAWAY (enforced in app logic)
 
   // Contact details – allows guest checkout without an account
-  contactEmail String?
-  contactPhone String?
+  contactEmail     String?
+  contactPhone     String?
+  guestAccessToken String? @unique
 
   // Totals are recomputed on the server from DB prices, never trusted from the client
   currency         String
   subtotalCents    Int
   takeawayFeeCents Int    @default(0)
   totalCents       Int
-
-  // Stripe
-  stripeCheckoutSessionId String?   @unique
-  stripePaymentIntentId   String?   @unique
-  paidAt                  DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -154,16 +198,43 @@ model Order {
   merchantId String
   merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Restrict)
 
-  items OrderItem[]
+  items        OrderItem[]
+  payments     Payment[]
+  statusEvents OrderStatusEvent[]
 
   @@index([merchantId, createdAt]) // analytics (Trends) queries
   @@index([userId, createdAt]) // past orders
   @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+/// Atomic daily sequence counter (Asia/Singapore dateKey "YYYYMMDD") for SIT-YYYYMMDD-001 order numbers.
+model DailyOrderCounter {
+  dateKey   String   @id
+  seq       Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("daily_order_counters")
+}
+
+model OrderStatusEvent {
+  id              String       @id @default(uuid())
+  orderId         String
+  order           Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus      OrderStatus?
+  toStatus        OrderStatus
+  changedByUserId String?
+  changedByUser   User?        @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_status_events")
 }
 
 /// Line item with a price snapshot, so editing a menu never rewrites order history.
 model OrderItem {
-  id             String  @id @default(cuid())
+  id             String  @id @default(uuid())
   name           String // snapshot of MenuItem.name at purchase time
   unitPriceCents Int // snapshot of MenuItem.priceCents at purchase time
   quantity       Int
@@ -176,4 +247,101 @@ model OrderItem {
   menuItem   MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  @@map("order_items")
+}
+
+/// One row per payment attempt. An order can have many attempts (retries after failure).
+/// Never store the full card number – only brand and last4.
+model Payment {
+  id          String        @id @default(uuid())
+  method      PaymentMethod @default(STRIPE)
+  status      PaymentStatus @default(PENDING)
+  amountCents Int
+  currency    String
+
+  stripeCheckoutSessionId String? @unique
+  stripePaymentIntentId   String? @unique
+  netsRetrievalRef        String? @unique
+
+  cardBrand      String? // e.g. "visa"
+  cardLast4      String? // last 4 digits only
+  failureCode    String?
+  failureMessage String?
+  paidAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  events PaymentEvent[]
+
+  @@index([orderId])
+  @@index([status])
+  @@map("payments")
+}
+
+/// Raw payment webhook/callback events. The unique externalEventId makes handling idempotent.
+model PaymentEvent {
+  id              String        @id @default(uuid())
+  provider        PaymentMethod @default(STRIPE)
+  externalEventId String        @unique
+  type            String // e.g. "checkout.session.completed", "nets.qr.scanned"
+  payload         Json // raw event payload
+  processedAt     DateTime?
+  createdAt       DateTime      @default(now())
+
+  paymentId String?
+  payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@map("payment_events")
+}
+
+model ChatFaq {
+  id         String   @id @default(uuid())
+  question   String   @unique
+  category   String   @default("General")
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  clickCount Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  messages ChatMessage[]
+
+  @@index([isActive, sortOrder])
+  @@map("chat_faqs")
+}
+
+model ChatSession {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  startedAt DateTime @default(now())
+
+  messages ChatMessage[]
+
+  @@index([startedAt])
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id             String      @id @default(uuid())
+  sessionId      String
+  session        ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role           String // "user" | "assistant"
+  content        String
+  detectedIntent String?
+  toolUsed       String?
+  answered       Boolean     @default(true)
+  responseTimeMs Int?
+  faqId          String?
+  faq            ChatFaq?    @relation(fields: [faqId], references: [id], onDelete: SetNull)
+  createdAt      DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([createdAt])
+  @@map("chat_messages")
 }
