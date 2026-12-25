@@ -7,7 +7,10 @@ export default async function KitchenPage() {
   if (!user) {
     redirect("/kitchen/login");
   }
-  if (user.role === "CUSTOMER") {
+  if (user.role === "ADMIN") {
+    redirect("/admin");
+  }
+  if (user.role !== "KITCHEN") {
     redirect("/");
   }
 

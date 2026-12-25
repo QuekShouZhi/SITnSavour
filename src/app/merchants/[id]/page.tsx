@@ -112,6 +112,7 @@ export default function MerchantMenuPage() {
   }, [merchant, selectedCategory, selectedDietary, search]);
 
   function openItemModal(item: MenuItem) {
+    if (!merchant?.isOpen) return;
     setActiveItem(item);
     setQty(1);
     setRemarks("");
@@ -204,7 +205,9 @@ export default function MerchantMenuPage() {
             <img
               src={merchant.imageUrl}
               alt={merchant.name}
-              className="h-full w-full object-cover opacity-75"
+              className={`h-full w-full object-cover ${
+                merchant.isOpen ? "opacity-75" : "opacity-45 grayscale"
+              }`}
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/30 to-transparent" />
@@ -213,10 +216,10 @@ export default function MerchantMenuPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                    merchant.isOpen ? "bg-emerald-500 text-white" : "bg-slate-700 text-slate-200"
+                    merchant.isOpen ? "bg-emerald-500 text-white" : "bg-slate-700 text-slate-100"
                   }`}
                 >
-                  {merchant.isOpen ? "Open Now" : `Opens ${merchant.opensAt}`}
+                  {merchant.isOpen ? "Open Now" : `Closed · Opens ${merchant.opensAt}`}
                 </span>
                 {merchant.cuisine && (
                   <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium backdrop-blur-xs">
@@ -231,11 +234,23 @@ export default function MerchantMenuPage() {
               </p>
             </div>
             <div className="inline-flex items-center gap-1.5 self-start rounded-xl bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-900 sm:self-auto">
-              <Clock className="h-3.5 w-3.5 text-red-600" />
-              Est. wait: ~{merchant.estimatedWaitMinutes} mins
+              <Clock className={`h-3.5 w-3.5 ${merchant.isOpen ? "text-red-600" : "text-slate-500"}`} />
+              {merchant.isOpen
+                ? `Est. wait: ~${merchant.estimatedWaitMinutes} mins`
+                : `Closed (${merchant.opensAt} – ${merchant.closesAt})`}
             </div>
           </div>
         </div>
+
+        {!merchant.isOpen && (
+          <div className="flex items-center gap-2.5 border-t border-slate-200 bg-slate-100 px-5 py-3 text-xs font-medium text-slate-700">
+            <Clock className="h-4 w-4 shrink-0 text-slate-500" />
+            <span>
+              <strong>This store is currently outside operating hours</strong> ({merchant.opensAt} –{" "}
+              {merchant.closesAt}). You can browse the menu, but ordering is disabled until it opens.
+            </span>
+          </div>
+        )}
 
         {/* Dining Option & Pickup Time Bar */}
         <div className="flex flex-col justify-between gap-4 border-t border-slate-100 bg-slate-50/80 p-4 sm:flex-row sm:items-center">
@@ -336,8 +351,10 @@ export default function MerchantMenuPage() {
         {filteredItems.map((item) => (
           <div
             key={item.id}
-            className={`flex gap-3.5 rounded-2xl border border-slate-200 bg-white p-3.5 transition-shadow hover:shadow-md ${
-              !item.isAvailable ? "opacity-60" : ""
+            className={`flex gap-3.5 rounded-2xl border border-slate-200 bg-white p-3.5 transition-shadow ${
+              !merchant.isOpen || !item.isAvailable
+                ? "opacity-60 grayscale-[40%]"
+                : "hover:shadow-md"
             }`}
           >
             <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-slate-100">
@@ -375,7 +392,11 @@ export default function MerchantMenuPage() {
                 <span className="text-sm font-extrabold text-slate-900">
                   {formatCents(item.priceCents)}
                 </span>
-                {item.isAvailable ? (
+                {!merchant.isOpen ? (
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                    Closed
+                  </span>
+                ) : item.isAvailable ? (
                   <button
                     onClick={() => openItemModal(item)}
                     className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700"
