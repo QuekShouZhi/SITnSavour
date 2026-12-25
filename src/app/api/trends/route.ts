@@ -9,6 +9,11 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const requestedMerchantId = searchParams.get("merchantId") || undefined;
+    const rawDays = Number(searchParams.get("days") || "30");
+    const windowDays = Number.isFinite(rawDays)
+      ? Math.min(365, Math.max(1, Math.floor(rawDays)))
+      : 30;
+    const sinceDate = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
 
     let allowedMerchantIds: string[] | undefined;
 
@@ -54,11 +59,16 @@ export async function GET(req: Request) {
       prisma.order.findMany({
         where: {
           status: { in: [...paidStatuses] },
+          createdAt: { gte: sinceDate },
           ...(merchantFilter ? { merchantId: merchantFilter } : {}),
         },
-        include: {
-          items: true,
-          merchant: { include: { outlet: true } },
+        select: {
+          totalCents: true,
+          type: true,
+          createdAt: true,
+          items: {
+            select: { name: true, quantity: true, lineTotalCents: true },
+          },
         },
         orderBy: { createdAt: "desc" },
       }),
@@ -69,14 +79,20 @@ export async function GET(req: Request) {
             ? { id: { in: auth.user.merchantIds } }
             : {}),
         },
-        include: { outlet: true },
+        select: {
+          id: true,
+          name: true,
+          outlet: { select: { name: true } },
+        },
         orderBy: { name: "asc" },
       }),
       prisma.payment.findMany({
         where: {
           status: "SUCCEEDED",
+          createdAt: { gte: sinceDate },
           ...(merchantFilter ? { order: { merchantId: merchantFilter } } : {}),
         },
+        select: { method: true },
       }),
     ]);
 

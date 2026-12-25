@@ -147,7 +147,7 @@ export default function CheckoutPage() {
       const stripeRes = await fetch("/api/checkout/stripe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderNumber }),
+        body: JSON.stringify({ orderNumber, token: orderGuestToken }),
       });
       const stripeJson = await stripeRes.json();
       if (!stripeRes.ok || !stripeJson.checkoutUrl) {
@@ -162,7 +162,7 @@ export default function CheckoutPage() {
     const netsRes = await fetch("/api/payments/nets/request", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderNumber }),
+      body: JSON.stringify({ orderNumber, token: orderGuestToken }),
     });
     const netsJson = await netsRes.json();
     if (!netsRes.ok) {

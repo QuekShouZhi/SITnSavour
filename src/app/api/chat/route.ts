@@ -350,13 +350,13 @@ STRICT RULES:
     if (lower.includes("nets") || lower.includes("how do i pay")) {
       reply =
         "To pay with **NETS QR**:\n- Add items to your cart and open **Checkout**\n- Choose **NETS QR** as your payment method and tap **Pay**\n- Scan the generated QR code with **NetsPay**, **DBS PayLah!**, **OCBC**, or **UOB TMRW** within 5 minutes — your order confirms automatically once scanned!";
-    } else if (/SIT-\d{4}[A-Z]?/i.test(latestUserMessage)) {
+    } else if (/SIT-(?:\d{8}-\d{3,}|\d{4}[A-Z]?)/i.test(latestUserMessage)) {
       if (!user) {
         reply =
           "For your privacy, please **sign in** to check order status in chat, or look it up on the **My Orders** page using your Order Number and matching phone/email.";
         orderLink = "/orders";
       } else {
-        const code = latestUserMessage.match(/SIT-\d{4}[A-Z]?/i)![0].toUpperCase();
+        const code = latestUserMessage.match(/SIT-(?:\d{8}-\d{3,}|\d{4}[A-Z]?)/i)![0].toUpperCase();
         const order = await prisma.order.findUnique({
           where: { orderNumber: code },
           include: { merchant: { include: { outlet: true } }, items: true },

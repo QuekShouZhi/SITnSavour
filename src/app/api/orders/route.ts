@@ -5,10 +5,10 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import {
   APP_CURRENCY,
-  generateOrderNumber,
   isMerchantOpen,
   isPickupTimeWithinHours,
 } from "@/lib/format";
+import { nextDailyOrderNumber } from "@/lib/order-number";
 import { enforceRateLimit } from "@/lib/rate-limit";
 
 const createOrderSchema = z.object({
@@ -186,7 +186,14 @@ export async function POST(req: Request) {
 
     const dbItemMap = new Map(dbItems.map((i) => [i.id, i]));
     let subtotalCents = 0;
-    const orderItemsData = [];
+    const orderItemsData: Array<{
+      menuItemId: string;
+      name: string;
+      unitPriceCents: number;
+      quantity: number;
+      lineTotalCents: number;
+      remarks: string | null;
+    }> = [];
 
     for (const reqItem of data.items) {
       const dbItem = dbItemMap.get(reqItem.menuItemId);
@@ -212,27 +219,30 @@ export async function POST(req: Request) {
     const totalCents = subtotalCents + takeawayFeeCents;
     const guestAccessToken = user ? null : randomBytes(24).toString("hex");
 
-    const order = await prisma.order.create({
-      data: {
-        orderNumber: generateOrderNumber(),
-        type: data.type,
-        status: "PENDING_PAYMENT",
-        pickupTime: data.type === "TAKEAWAY" && data.pickupTime ? new Date(data.pickupTime) : null,
-        contactEmail,
-        contactPhone,
-        guestAccessToken,
-        currency: APP_CURRENCY,
-        subtotalCents,
-        takeawayFeeCents,
-        totalCents,
-        userId: user?.id ?? null,
-        merchantId: merchant.id,
-        items: { create: orderItemsData },
-      },
-      include: {
-        merchant: { include: { outlet: true } },
-        items: true,
-      },
+    const order = await prisma.$transaction(async (tx) => {
+      const orderNumber = await nextDailyOrderNumber(tx);
+      return tx.order.create({
+        data: {
+          orderNumber,
+          type: data.type,
+          status: "PENDING_PAYMENT",
+          pickupTime: data.type === "TAKEAWAY" && data.pickupTime ? new Date(data.pickupTime) : null,
+          contactEmail,
+          contactPhone,
+          guestAccessToken,
+          currency: APP_CURRENCY,
+          subtotalCents,
+          takeawayFeeCents,
+          totalCents,
+          userId: user?.id ?? null,
+          merchantId: merchant.id,
+          items: { create: orderItemsData },
+        },
+        include: {
+          merchant: { include: { outlet: true } },
+          items: true,
+        },
+      });
     });
 
     return NextResponse.json({ order }, { status: 201 });

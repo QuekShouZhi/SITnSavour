@@ -7,6 +7,7 @@ import {
   isValidKitchenTransition,
 } from "../src/lib/order-rules";
 import { isPickupTimeWithinHours } from "../src/lib/format";
+import { formatDailyOrderNumber, getSgDateKey } from "../src/lib/order-number";
 import { maskPersonalDetails, normalizeQuestion } from "../src/lib/chat-utils";
 
 const baseUser = (overrides: Partial<AuthenticatedUser>): AuthenticatedUser => ({
@@ -115,15 +116,25 @@ describe("Order Totals & Takeaway Opening Hours", () => {
 });
 
 describe("SavourBot PII Masking & Question Normalization", () => {
-  it("masks emails, phone numbers, and SIT order numbers", () => {
-    const raw = "Hi, my email is user@sit.edu.sg, phone 98765432, order SIT-9516R";
+  it("masks emails, phone numbers, and SIT order numbers (legacy & daily format)", () => {
+    const raw =
+      "Hi, my email is user@sit.edu.sg, phone 98765432, orders SIT-9516R and SIT-20261225-001";
     const masked = maskPersonalDetails(raw);
     assert.equal(masked.includes("user@sit.edu.sg"), false);
     assert.equal(masked.includes("98765432"), false);
     assert.equal(masked.includes("SIT-9516R"), false);
+    assert.equal(masked.includes("SIT-20261225-001"), false);
     assert.ok(masked.includes("[email]"));
     assert.ok(masked.includes("[phone]"));
     assert.ok(masked.includes("[order]"));
+  });
+
+  it("formats daily order numbers in SIT-YYYYMMDD-001 format using Asia/Singapore date", () => {
+    // 2026-12-25 16:30 UTC = 2026-12-26 00:30 SGT
+    assert.equal(getSgDateKey(new Date("2026-12-25T16:30:00Z")), "20261226");
+    assert.equal(formatDailyOrderNumber("20261225", 1), "SIT-20261225-001");
+    assert.equal(formatDailyOrderNumber("20261225", 42), "SIT-20261225-042");
+    assert.equal(formatDailyOrderNumber("20261225", 1024), "SIT-20261225-1024");
   });
 
   it("normalizes questions consistently for grouping", () => {

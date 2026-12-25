@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { canAccessOrder, getCurrentUser } from "@/lib/auth";
 import { getStripe } from "@/lib/stripe";
 import { getAppUrl, validateEnv } from "@/lib/env";
 
 const schema = z.object({
   orderNumber: z.string().min(1),
+  token: z.string().optional().nullable(),
 });
 
 export async function POST(req: Request) {
@@ -40,6 +42,15 @@ export async function POST(req: Request) {
 
     if (!order) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    const user = await getCurrentUser();
+    const guestToken = parsed.data.token || req.headers.get("x-order-token");
+    if (!canAccessOrder(order, user, guestToken)) {
+      return NextResponse.json(
+        { error: "You do not have permission to pay for this order" },
+        { status: user ? 403 : 401 }
+      );
     }
 
     if (order.status !== "PENDING_PAYMENT" && order.status !== "PAYMENT_FAILED") {

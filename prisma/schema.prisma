@@ -100,6 +100,7 @@ model Session {
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("sessions")
 }
 
@@ -204,7 +205,17 @@ model Order {
   @@index([merchantId, createdAt]) // analytics (Trends) queries
   @@index([userId, createdAt]) // past orders
   @@index([status])
+  @@index([createdAt])
   @@map("orders")
+}
+
+/// Atomic daily sequence counter (Asia/Singapore dateKey "YYYYMMDD") for SIT-YYYYMMDD-001 order numbers.
+model DailyOrderCounter {
+  dateKey   String   @id
+  seq       Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("daily_order_counters")
 }
 
 model OrderStatusEvent {

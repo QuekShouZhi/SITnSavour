@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { canAccessOrder, getCurrentUser } from "@/lib/auth";
 import { isNetsConfigured, requestNetsQr } from "@/lib/nets";
 
 const schema = z.object({
   orderNumber: z.string().min(1),
+  token: z.string().optional().nullable(),
 });
 
 export async function POST(req: Request) {
@@ -30,12 +32,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
+    const user = await getCurrentUser();
+    const guestToken = parsed.data.token || req.headers.get("x-order-token");
+    if (!canAccessOrder(order, user, guestToken)) {
+      return NextResponse.json(
+        { error: "You do not have permission to pay for this order" },
+        { status: user ? 403 : 401 }
+      );
+    }
+
     if (order.status !== "PENDING_PAYMENT" && order.status !== "PAYMENT_FAILED") {
       return NextResponse.json(
         { error: `Order is already in status ${order.status}` },
         { status: 400 }
       );
     }
+
+    // Cancel any prior pending NETS attempts for this order before creating a new QR
+    await prisma.payment.updateMany({
+      where: { orderId: order.id, method: "NETS_QR", status: "PENDING" },
+      data: { status: "CANCELLED" },
+    });
 
     const qrResult = await requestNetsQr({
       amountCents: order.totalCents,

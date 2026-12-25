@@ -155,14 +155,15 @@ export async function PATCH(
     }
 
     const order = await prisma.$transaction(async (tx) => {
-      const updated = await tx.order.update({
-        where: { id: existing.id },
+      // Atomic conditional update prevents duplicate audit events if two tablets tap simultaneously
+      const result = await tx.order.updateMany({
+        where: { id: existing.id, status: existing.status },
         data: { status: parsed.data.status },
-        include: {
-          merchant: { include: { outlet: true } },
-          items: true,
-        },
       });
+
+      if (result.count === 0) {
+        return null;
+      }
 
       await tx.orderStatusEvent.create({
         data: {
@@ -173,8 +174,21 @@ export async function PATCH(
         },
       });
 
-      return updated;
+      return tx.order.findUnique({
+        where: { id: existing.id },
+        include: {
+          merchant: { include: { outlet: true } },
+          items: true,
+        },
+      });
     });
+
+    if (!order) {
+      return NextResponse.json(
+        { error: "Order status was already updated by another staff member." },
+        { status: 409 }
+      );
+    }
 
     const { guestAccessToken: _redacted, ...safeOrder } = order;
     void _redacted;
