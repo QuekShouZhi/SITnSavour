@@ -202,6 +202,11 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (!user && !contactPhone) {
+      setError("Please enter your 8-digit SG mobile number for guest checkout.");
+      return;
+    }
+
     if (contactPhone && !/^[89]\d{7}$/.test(contactPhone)) {
       setError("Please enter a valid 8-digit SG mobile number starting with 8 or 9.");
       return;
@@ -396,24 +401,29 @@ export default function CheckoutPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="text-base font-bold text-slate-900">2. Contact Details</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Used for collection updates and guest order lookup.
+              {user
+                ? "Used for collection updates and order receipts."
+                : "Mobile number is required for guest orders (used for order lookup and collection updates)."}
             </p>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  SG Mobile Number
+                  SG Mobile Number {!user && <span className="text-red-600">*</span>}
                 </label>
                 <input
                   type="tel"
+                  required={!user}
                   maxLength={8}
-                  placeholder="8-digit mobile number"
+                  placeholder="8-digit mobile (e.g. 91234567)"
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value.replace(/\D/g, ""))}
                   className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-red-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700">Email Address</label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Email Address {!user && <span className="font-normal text-slate-400">(optional)</span>}
+                </label>
                 <input
                   type="email"
                   placeholder="you@example.com"

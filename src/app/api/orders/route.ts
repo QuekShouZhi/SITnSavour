@@ -118,6 +118,13 @@ export async function POST(req: Request) {
     const contactEmail = data.contactEmail || user?.email || null;
     const contactPhone = data.contactPhone || user?.phone || null;
 
+    if (!user && !contactPhone) {
+      return NextResponse.json(
+        { error: "A valid 8-digit SG mobile number is required for guest orders" },
+        { status: 400 }
+      );
+    }
+
     if (!contactEmail && !contactPhone) {
       return NextResponse.json(
         { error: "Please provide a mobile number or email for order updates" },
