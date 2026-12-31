@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { useApp } from "./providers/AppProviders";
+import { SG_MOBILE_REGEX, STRICT_EMAIL_REGEX } from "@/lib/validation";
 
 export function AuthModal() {
   const router = useRouter();
@@ -22,6 +23,18 @@ export function AuthModal() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!STRICT_EMAIL_REGEX.test(cleanEmail) || cleanEmail.includes("..")) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+
+    if (mode === "register" && phone && !SG_MOBILE_REGEX.test(phone)) {
+      setError("Please enter a valid 8-digit SG mobile number starting with 8 or 9.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -109,6 +122,7 @@ export function AuthModal() {
             <input
               type="email"
               required
+              maxLength={254}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-red-500 focus:outline-none"
@@ -122,6 +136,9 @@ export function AuthModal() {
               </label>
               <input
                 type="tel"
+                inputMode="numeric"
+                pattern="[89][0-9]{7}"
+                title="Enter an 8-digit SG mobile number starting with 8 or 9"
                 placeholder="91234567"
                 maxLength={8}
                 value={phone}

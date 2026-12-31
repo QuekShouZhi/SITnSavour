@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ChefHat, Lock } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
+import { STRICT_EMAIL_REGEX } from "@/lib/validation";
 
 export default function KitchenLoginPage() {
   const router = useRouter();
@@ -17,6 +18,10 @@ export default function KitchenLoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!STRICT_EMAIL_REGEX.test(email.trim()) || email.includes("..")) {
+      setError("Please enter a valid staff email address.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -67,6 +72,7 @@ export default function KitchenLoginPage() {
             <input
               type="email"
               required
+              maxLength={254}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="kitchen@sitnsavour.sg"

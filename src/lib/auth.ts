@@ -182,8 +182,12 @@ export function canAccessOrder(
     if (user.role === "KITCHEN" && user.merchantIds.includes(order.merchantId)) return true;
     if (order.userId && order.userId === user.id) return true;
   }
-  if (guestToken && order.guestAccessToken && guestToken === order.guestAccessToken) {
-    return true;
+  if (guestToken && order.guestAccessToken) {
+    const a = Buffer.from(guestToken, "utf8");
+    const b = Buffer.from(order.guestAccessToken, "utf8");
+    if (a.length === b.length && timingSafeEqual(a, b)) {
+      return true;
+    }
   }
   return false;
 }

@@ -23,7 +23,7 @@ export async function GET(
       },
     });
 
-    if (!merchant) {
+    if (!merchant || !merchant.isActive) {
       return NextResponse.json({ error: "Merchant not found" }, { status: 404 });
     }
 

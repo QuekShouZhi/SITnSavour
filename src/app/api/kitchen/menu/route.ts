@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireMerchantAccess } from "@/lib/auth";
+import { safeImageUrlSchema } from "@/lib/validation";
 
 const createMenuItemSchema = z.object({
   merchantId: z.string().min(1),
@@ -10,7 +11,7 @@ const createMenuItemSchema = z.object({
   priceCents: z.number().int().min(10, "Price must be at least $0.10").max(50000),
   description: z.string().trim().max(300).nullable().optional(),
   dietaryTags: z.array(z.string().trim().min(1).max(30)).max(8).default([]),
-  imageUrl: z.string().trim().url("Image URL must be a valid URL").nullable().optional().or(z.literal("")),
+  imageUrl: safeImageUrlSchema,
 });
 
 const updateMenuItemSchema = z.object({
@@ -20,7 +21,7 @@ const updateMenuItemSchema = z.object({
   priceCents: z.number().int().min(10).max(50000).optional(),
   description: z.string().trim().max(300).nullable().optional(),
   dietaryTags: z.array(z.string().trim().min(1).max(30)).max(8).optional(),
-  imageUrl: z.string().trim().url("Image URL must be a valid URL").nullable().optional().or(z.literal("")),
+  imageUrl: safeImageUrlSchema,
   isAvailable: z.boolean().optional(),
 });
 

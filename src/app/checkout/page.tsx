@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
 import { formatCents } from "@/lib/format";
+import { SG_MOBILE_REGEX, STRICT_EMAIL_REGEX } from "@/lib/validation";
 
 interface NetsSession {
   retrievalRef: string;
@@ -207,8 +208,13 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (contactPhone && !/^[89]\d{7}$/.test(contactPhone)) {
+    if (contactPhone && !SG_MOBILE_REGEX.test(contactPhone)) {
       setError("Please enter a valid 8-digit SG mobile number starting with 8 or 9.");
+      return;
+    }
+
+    if (contactEmail && (!STRICT_EMAIL_REGEX.test(contactEmail.trim()) || contactEmail.includes(".."))) {
+      setError("Please enter a valid email address.");
       return;
     }
 
@@ -412,6 +418,9 @@ export default function CheckoutPage() {
                 </label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  pattern="[89][0-9]{7}"
+                  title="Enter an 8-digit SG mobile number starting with 8 or 9"
                   required={!user}
                   maxLength={8}
                   placeholder="8-digit mobile (e.g. 91234567)"
@@ -426,6 +435,7 @@ export default function CheckoutPage() {
                 </label>
                 <input
                   type="email"
+                  maxLength={254}
                   placeholder="you@example.com"
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
