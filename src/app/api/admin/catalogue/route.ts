@@ -2,14 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
+import { safeImageUrlSchema } from "@/lib/validation";
 
-const optionalUrl = z
-  .string()
-  .trim()
-  .url("Must be a valid URL")
-  .nullable()
-  .optional()
-  .or(z.literal(""));
+const optionalUrl = safeImageUrlSchema;
 
 const createOutletSchema = z.object({
   entity: z.literal("outlet"),

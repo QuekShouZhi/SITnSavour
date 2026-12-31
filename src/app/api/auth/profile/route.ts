@@ -2,16 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { optionalSgMobileSchema } from "@/lib/validation";
 
 const profileSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(50),
   lastName: z.string().trim().min(1, "Last name is required").max(50),
-  phone: z
-    .string()
-    .trim()
-    .regex(/^[89]\d{7}$/, "Enter an 8-digit SG mobile number starting with 8 or 9")
-    .optional()
-    .or(z.literal("")),
+  phone: optionalSgMobileSchema,
 });
 
 export async function PATCH(req: Request) {

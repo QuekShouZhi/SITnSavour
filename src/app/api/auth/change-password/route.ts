@@ -8,6 +8,7 @@ import {
   revokeAllUserSessions,
   verifyPassword,
 } from "@/lib/auth";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Current password is required"),
@@ -17,6 +18,9 @@ const changePasswordSchema = z.object({
 export async function POST(req: Request) {
   const auth = await requireUser();
   if (auth.error) return auth.error;
+
+  const limited = await enforceRateLimit(req, "change_password", `user:${auth.user.id}`);
+  if (limited) return limited;
 
   try {
     const body = await req.json();

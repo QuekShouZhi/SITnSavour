@@ -7,17 +7,13 @@ import {
   requireRole,
   revokeAllUserSessions,
 } from "@/lib/auth";
+import { emailSchema, optionalSgMobileSchema } from "@/lib/validation";
 
 const createKitchenSchema = z.object({
   firstName: z.string().trim().min(1).max(50),
   lastName: z.string().trim().min(1).max(50),
-  email: z.string().trim().email().toLowerCase(),
-  phone: z
-    .string()
-    .trim()
-    .regex(/^[89]\d{7}$/)
-    .optional()
-    .or(z.literal("")),
+  email: emailSchema,
+  phone: optionalSgMobileSchema,
   merchantIds: z.array(z.string().min(1)).default([]),
 });
 
