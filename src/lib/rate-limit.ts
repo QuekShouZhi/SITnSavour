@@ -2,13 +2,23 @@ import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 import { NextResponse } from "next/server";
 
-type BucketKey = "login" | "register" | "order_lookup" | "chat";
+type BucketKey =
+  | "login"
+  | "register"
+  | "change_password"
+  | "order_lookup"
+  | "order_create"
+  | "chat"
+  | "chat_daily";
 
 const LIMITS: Record<BucketKey, { requests: number; windowSeconds: number }> = {
   login: { requests: 10, windowSeconds: 60 },
   register: { requests: 5, windowSeconds: 60 },
+  change_password: { requests: 10, windowSeconds: 60 },
   order_lookup: { requests: 20, windowSeconds: 60 },
+  order_create: { requests: 15, windowSeconds: 60 },
   chat: { requests: 20, windowSeconds: 60 },
+  chat_daily: { requests: 100, windowSeconds: 86400 },
 };
 
 const upstashLimiters = new Map<BucketKey, Ratelimit>();

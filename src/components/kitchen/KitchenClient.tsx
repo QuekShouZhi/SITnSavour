@@ -251,6 +251,12 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
   }
 
   async function advanceOrder(orderNumber: string, status: "PREPARING" | "READY" | "COMPLETED") {
+    // Optimistically move the ticket immediately for snappy tablet UX
+    const previousOrders = orders;
+    setOrders((prev) =>
+      prev.map((o) => (o.orderNumber === orderNumber ? { ...o, status } : o))
+    );
+
     const res = await fetch(`/api/orders/${orderNumber}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -260,6 +266,8 @@ export function KitchenClient({ initialUser }: { initialUser: StaffUser }) {
       showToast(`Order #${orderNumber} → ${status}`);
       loadKds(true);
     } else {
+      // Revert if server rejected (e.g. 409 conflict or network error)
+      setOrders(previousOrders);
       const d = await res.json().catch(() => ({}));
       showToast(d.error || "Failed to update order");
     }

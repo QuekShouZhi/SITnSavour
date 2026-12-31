@@ -10,27 +10,33 @@ import {
 } from "@/lib/format";
 import { nextDailyOrderNumber } from "@/lib/order-number";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import {
+  optionalEmailSchema,
+  optionalSgMobileSchema,
+  orderNumberSchema,
+  sanitizeText,
+} from "@/lib/validation";
 
 const createOrderSchema = z.object({
-  merchantId: z.string().min(1),
+  merchantId: z.string().min(1).max(64),
   type: z.enum(["DINE_IN", "TAKEAWAY"]),
   pickupTime: z.string().datetime().nullable().optional(),
-  contactEmail: z.string().email().optional().or(z.literal("")),
-  contactPhone: z
-    .string()
-    .trim()
-    .regex(/^[89]\d{7}$/, "Enter an 8-digit SG mobile number starting with 8 or 9")
-    .optional()
-    .or(z.literal("")),
+  contactEmail: optionalEmailSchema,
+  contactPhone: optionalSgMobileSchema,
   items: z
     .array(
       z.object({
-        menuItemId: z.string().min(1),
+        menuItemId: z.string().min(1).max(64),
         quantity: z.number().int().min(1).max(20),
-        remarks: z.string().max(200).optional(),
+        remarks: z
+          .string()
+          .max(200)
+          .transform((v) => sanitizeText(v))
+          .optional(),
       })
     )
-    .min(1, "Cart cannot be empty"),
+    .min(1, "Cart cannot be empty")
+    .max(50, "Too many items in a single order"),
 });
 
 export async function GET(req: Request) {
@@ -52,9 +58,14 @@ export async function GET(req: Request) {
         );
       }
 
+      const validOrderNumber = orderNumberSchema.safeParse(orderNumber);
+      if (!validOrderNumber.success || contact.length > 254) {
+        return NextResponse.json({ orders: [] });
+      }
+
       const orders = await prisma.order.findMany({
         where: {
-          orderNumber,
+          orderNumber: validOrderNumber.data,
           OR: [
             { contactPhone: contact },
             { contactEmail: { equals: contact, mode: "insensitive" } },
@@ -95,6 +106,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const limited = await enforceRateLimit(req, "order_create");
+  if (limited) return limited;
+
   try {
     const body = await req.json();
     const parsed = createOrderSchema.safeParse(body);

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { User, Lock, CheckCircle2 } from "lucide-react";
 import { useApp } from "@/components/providers/AppProviders";
+import { SG_MOBILE_REGEX } from "@/lib/validation";
 
 export default function AccountPage() {
   const { user, authLoading, refreshUser, setAuthModalOpen, showToast } = useApp();
@@ -31,6 +32,10 @@ export default function AccountPage() {
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
     setProfileError(null);
+    if (phone && !SG_MOBILE_REGEX.test(phone)) {
+      setProfileError("Enter a valid 8-digit SG mobile number starting with 8 or 9.");
+      return;
+    }
     setSavingProfile(true);
     try {
       const res = await fetch("/api/auth/profile", {
@@ -157,6 +162,9 @@ export default function AccountPage() {
           </label>
           <input
             type="tel"
+            inputMode="numeric"
+            pattern="[89][0-9]{7}"
+            title="Enter an 8-digit SG mobile number starting with 8 or 9"
             maxLength={8}
             placeholder="91234567"
             value={phone}

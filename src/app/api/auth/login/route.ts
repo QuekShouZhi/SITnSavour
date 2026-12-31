@@ -3,10 +3,11 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createSession, verifyPassword } from "@/lib/auth";
 import { enforceRateLimit } from "@/lib/rate-limit";
+import { emailSchema } from "@/lib/validation";
 
 const loginSchema = z.object({
-  email: z.string().trim().email().toLowerCase(),
-  password: z.string().min(1),
+  email: emailSchema,
+  password: z.string().min(1).max(128),
 });
 
 export async function POST(req: Request) {
